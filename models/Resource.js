@@ -1,0 +1,67 @@
+
+const mongoose = require("mongoose");
+
+const resourceSchema = new mongoose.Schema(
+  {
+    title: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+
+    description: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
+    subject: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Subject",
+      required: true,
+    },
+
+    academicYear: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+
+    semester: {
+      type: String,
+      enum: ["First", "Second", "Summer"],
+      default: "First",
+    },
+
+    type: {
+      type: String,
+      enum: ["Lecture", "Summary", "Book", "Exam", "Other"],
+      default: "Other",
+    },
+
+    fileUrl: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+
+    fileName: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+
+    uploadedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+const Resource = mongoose.model("Resource", resourceSchema);
+
+module.exports = Resource;
