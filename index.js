@@ -1,9 +1,9 @@
 
 const express = require("express");
 const cors = require("cors");
+const path = require("path");
 require("dotenv").config();
 
-// Database
 const connectDB = require("./config/db");
 
 // Routes
@@ -17,15 +17,32 @@ const taskRoutes = require("./routes/taskRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
 const resourceRoutes = require("./routes/resourceRoutes");
 
-// Initialize Express
 const app = express();
 
 // Middlewares
 app.use(cors());
 app.use(express.json());
 
-// Static Files
-app.use("/uploads", express.static("uploads"));
+// Connect to MongoDB before handling API requests
+app.use(async (req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch (error) {
+    console.error("Database connection error:", error.message);
+
+    res.status(503).json({
+      success: false,
+      message: "Database connection failed",
+    });
+  }
+});
+
+// Static files (for local hosting)
+app.use(
+  "/uploads",
+  express.static(path.join(__dirname, "uploads"))
+);
 
 // API Routes
 app.use("/api/auth", authRoutes);
@@ -46,21 +63,25 @@ app.get("/", (req, res) => {
   });
 });
 
-// Server Configuration
-const PORT = process.env.PORT || 3000;
+// Local development server
+if (require.main === module) {
+  const PORT = process.env.PORT || 3000;
 
-// Start Server
-const startServer = async () => {
-  try {
-    await connectDB();
+  const startServer = async () => {
+    try {
+      await connectDB();
 
-    app.listen(PORT, () => {
-      console.log(`Server is running on port ${PORT}`);
-    });
-  } catch (error) {
-    console.error("Failed to start server:", error.message);
-    process.exit(1);
-  }
-};
+      app.listen(PORT, () => {
+        console.log(`Server is running on port ${PORT}`);
+      });
+    } catch (error) {
+      console.error("Failed to start server:", error.message);
+      process.exit(1);
+    }
+  };
 
-startServer();
+  startServer();
+}
+
+// Export Express app for Vercel
+module.exports = app;
