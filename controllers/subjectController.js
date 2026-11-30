@@ -1,11 +1,10 @@
 
 const mongoose = require("mongoose");
 const Subject = require("../models/Subject");
+const Schedule = require("../models/Schedule");
+const User = require("../models/User");
 
-// ==================================
-// Create Subject
-// ==================================
-
+// إنشاء مادة - الأدمن فقط
 const createSubject = async (req, res) => {
   try {
     const {
@@ -27,8 +26,10 @@ const createSubject = async (req, res) => {
       });
     }
 
+    const normalizedCode = code.trim().toUpperCase();
+
     const existingSubject = await Subject.findOne({
-      code: code.trim().toUpperCase(),
+      code: normalizedCode,
     });
 
     if (existingSubject) {
@@ -39,12 +40,12 @@ const createSubject = async (req, res) => {
     }
 
     const subject = await Subject.create({
-      name,
-      code,
+      name: name.trim(),
+      code: normalizedCode,
       description,
-      department,
-      academicYear,
-      semester,
+      department: department.trim(),
+      academicYear: academicYear.trim(),
+      semester: semester || "First",
       instructor,
       credits,
       image,
@@ -55,7 +56,6 @@ const createSubject = async (req, res) => {
       message: "Subject created successfully",
       subject,
     });
-
   } catch (error) {
     console.error("Create Subject Error:", error);
 
@@ -73,14 +73,45 @@ const createSubject = async (req, res) => {
   }
 };
 
-
-// ==================================
-// Get All Subjects
-// ==================================
-
+// عرض المواد:
+// الأدمن يرى جميع المواد.
+// الطالب يرى مواد قسمه وسنته وترمه فقط.
 const getAllSubjects = async (req, res) => {
   try {
-    const subjects = await Subject.find().sort({
+    let filter = {};
+
+    if (req.user.role !== "admin") {
+      const user = await User.findById(req.user.id).select(
+        "department academicYear semester role"
+      );
+
+      if (!user) {
+        return res.status(404).json({
+          success: false,
+          message: "User not found",
+        });
+      }
+
+      if (
+        !user.department ||
+        !user.academicYear ||
+        !user.semester
+      ) {
+        return res.status(200).json({
+          success: true,
+          count: 0,
+          subjects: [],
+        });
+      }
+
+      filter = {
+        department: user.department,
+        academicYear: user.academicYear,
+        semester: user.semester,
+      };
+    }
+
+    const subjects = await Subject.find(filter).sort({
       createdAt: -1,
     });
 
@@ -89,7 +120,6 @@ const getAllSubjects = async (req, res) => {
       count: subjects.length,
       subjects,
     });
-
   } catch (error) {
     console.error("Get Subjects Error:", error);
 
@@ -100,11 +130,7 @@ const getAllSubjects = async (req, res) => {
   }
 };
 
-
-// ==================================
-// Update Subject
-// ==================================
-
+// تعديل مادة - الأدمن فقط
 const updateSubject = async (req, res) => {
   try {
     const { id } = req.params;
@@ -140,11 +166,15 @@ const updateSubject = async (req, res) => {
     allowedFields.forEach((field) => {
       if (req.body[field] !== undefined) {
         subject[field] =
-          field === "code" && typeof req.body[field] === "string"
-            ? req.body[field].trim().toUpperCase()
+          typeof req.body[field] === "string"
+            ? req.body[field].trim()
             : req.body[field];
       }
     });
+
+    if (req.body.code !== undefined) {
+      subject.code = req.body.code.trim().toUpperCase();
+    }
 
     await subject.save();
 
@@ -153,7 +183,6 @@ const updateSubject = async (req, res) => {
       message: "Subject updated successfully",
       subject,
     });
-
   } catch (error) {
     console.error("Update Subject Error:", error);
 
@@ -171,11 +200,8 @@ const updateSubject = async (req, res) => {
   }
 };
 
-
-// ==================================
-// Delete Subject
-// ==================================
-
+// حذف مادة - الأدمن فقط
+// يمنع الحذف إذا كانت هناك محاضرات مرتبطة بها.
 const deleteSubject = async (req, res) => {
   try {
     const { id } = req.params;
@@ -187,7 +213,7 @@ const deleteSubject = async (req, res) => {
       });
     }
 
-    const subject = await Subject.findByIdAndDelete(id);
+    const subject = await Subject.findById(id);
 
     if (!subject) {
       return res.status(404).json({
@@ -196,11 +222,25 @@ const deleteSubject = async (req, res) => {
       });
     }
 
+    const linkedSchedules = await Schedule.countDocuments({
+      subject: id,
+    });
+
+    if (linkedSchedules > 0) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "Cannot delete this subject because it has linked schedules. Delete its schedules first.",
+        linkedSchedules,
+      });
+    }
+
+    await Subject.findByIdAndDelete(id);
+
     return res.status(200).json({
       success: true,
       message: "Subject deleted successfully",
     });
-
   } catch (error) {
     console.error("Delete Subject Error:", error);
 
@@ -210,11 +250,6 @@ const deleteSubject = async (req, res) => {
     });
   }
 };
-
-
-// ==================================
-// Export Controllers
-// ==================================
 
 module.exports = {
   createSubject,

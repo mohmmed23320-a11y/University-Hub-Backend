@@ -2,11 +2,12 @@
 const mongoose = require("mongoose");
 const Schedule = require("../models/Schedule");
 const Subject = require("../models/Subject");
+const User = require("../models/User");
 
-// ==================================
-// Create Schedule
-// ==================================
+// الحقول التي نحتاجها عند عرض المادة المرتبطة بالمحاضرة
+const subjectFields = "name code department academicYear semester";
 
+// إنشاء محاضرة - الأدمن فقط
 const createSchedule = async (req, res) => {
   try {
     const {
@@ -61,28 +62,41 @@ const createSchedule = async (req, res) => {
       });
     }
 
+    const selectedSemester =
+      semester || existingSubject.semester || "First";
+
+    if (
+      existingSubject.academicYear !== academicYear ||
+      existingSubject.semester !== selectedSemester
+    ) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Schedule academic year and semester must match the selected subject",
+      });
+    }
+
     const schedule = await Schedule.create({
-      title,
+      title: title.trim(),
       subject,
-      instructor,
+      instructor: instructor.trim(),
       day,
       startTime,
       endTime,
-      location,
-      type,
+      location: location.trim(),
+      type: type || "Lecture",
       academicYear,
-      semester,
+      semester: selectedSemester,
     });
 
     const populatedSchedule = await Schedule.findById(schedule._id)
-      .populate("subject", "name code");
+      .populate("subject", subjectFields);
 
     return res.status(201).json({
       success: true,
       message: "Schedule created successfully",
       schedule: populatedSchedule,
     });
-
   } catch (error) {
     console.error("Create Schedule Error:", error);
 
@@ -93,15 +107,56 @@ const createSchedule = async (req, res) => {
   }
 };
 
-
-// ==================================
-// Get All Schedules
-// ==================================
-
+// عرض المحاضرات:
+// الأدمن يرى جميع المحاضرات.
+// الطالب يرى محاضرات مواد قسمه وسنته وترمه فقط.
 const getAllSchedules = async (req, res) => {
   try {
-    const schedules = await Schedule.find()
-      .populate("subject", "name code")
+    let filter = {};
+
+    if (req.user.role !== "admin") {
+      const user = await User.findById(req.user.id).select(
+        "department academicYear semester role"
+      );
+
+      if (!user) {
+        return res.status(404).json({
+          success: false,
+          message: "User not found",
+        });
+      }
+
+      if (
+        !user.department ||
+        !user.academicYear ||
+        !user.semester
+      ) {
+        return res.status(200).json({
+          success: true,
+          count: 0,
+          schedules: [],
+        });
+      }
+
+      const studentSubjects = await Subject.find({
+        department: user.department,
+        academicYear: user.academicYear,
+        semester: user.semester,
+      }).select("_id");
+
+      const subjectIds = studentSubjects.map(
+        (subject) => subject._id
+      );
+
+      filter = {
+        subject: { $in: subjectIds },
+        academicYear: user.academicYear,
+        semester: user.semester,
+      };
+    }
+
+    const schedules = await Schedule.find(filter)
+      .populate("subject", subjectFields)
       .sort({ day: 1, startTime: 1 });
 
     return res.status(200).json({
@@ -109,7 +164,6 @@ const getAllSchedules = async (req, res) => {
       count: schedules.length,
       schedules,
     });
-
   } catch (error) {
     console.error("Get Schedules Error:", error);
 
@@ -120,11 +174,7 @@ const getAllSchedules = async (req, res) => {
   }
 };
 
-
-// ==================================
-// Update Schedule
-// ==================================
-
+// تعديل محاضرة - الأدمن فقط
 const updateSchedule = async (req, res) => {
   try {
     const { id } = req.params;
@@ -158,30 +208,55 @@ const updateSchedule = async (req, res) => {
       "semester",
     ];
 
-    if (
-      req.body.subject !== undefined &&
-      !mongoose.Types.ObjectId.isValid(req.body.subject)
-    ) {
+    const nextSubjectId =
+      req.body.subject !== undefined
+        ? req.body.subject
+        : schedule.subject.toString();
+
+    if (!mongoose.Types.ObjectId.isValid(nextSubjectId)) {
       return res.status(400).json({
         success: false,
         message: "Invalid subject ID",
       });
     }
 
-    if (req.body.subject !== undefined) {
-      const existingSubject = await Subject.findById(req.body.subject);
+    const selectedSubject = await Subject.findById(nextSubjectId);
 
-      if (!existingSubject) {
-        return res.status(404).json({
-          success: false,
-          message: "Subject not found",
-        });
-      }
+    if (!selectedSubject) {
+      return res.status(404).json({
+        success: false,
+        message: "Subject not found",
+      });
+    }
+
+    const nextAcademicYear =
+      req.body.academicYear !== undefined
+        ? req.body.academicYear
+        : schedule.academicYear;
+
+    const nextSemester =
+      req.body.semester !== undefined
+        ? req.body.semester
+        : schedule.semester;
+
+    if (
+      selectedSubject.academicYear !== nextAcademicYear ||
+      selectedSubject.semester !== nextSemester
+    ) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Schedule academic year and semester must match the selected subject",
+      });
     }
 
     allowedFields.forEach((field) => {
       if (req.body[field] !== undefined) {
-        schedule[field] = req.body[field];
+        schedule[field] =
+          typeof req.body[field] === "string" &&
+          ["title", "instructor", "location"].includes(field)
+            ? req.body[field].trim()
+            : req.body[field];
       }
     });
 
@@ -195,14 +270,13 @@ const updateSchedule = async (req, res) => {
     await schedule.save();
 
     const updatedSchedule = await Schedule.findById(id)
-      .populate("subject", "name code");
+      .populate("subject", subjectFields);
 
     return res.status(200).json({
       success: true,
       message: "Schedule updated successfully",
       schedule: updatedSchedule,
     });
-
   } catch (error) {
     console.error("Update Schedule Error:", error);
 
@@ -213,11 +287,7 @@ const updateSchedule = async (req, res) => {
   }
 };
 
-
-// ==================================
-// Delete Schedule
-// ==================================
-
+// حذف محاضرة - الأدمن فقط
 const deleteSchedule = async (req, res) => {
   try {
     const { id } = req.params;
@@ -242,7 +312,6 @@ const deleteSchedule = async (req, res) => {
       success: true,
       message: "Schedule deleted successfully",
     });
-
   } catch (error) {
     console.error("Delete Schedule Error:", error);
 
@@ -252,11 +321,6 @@ const deleteSchedule = async (req, res) => {
     });
   }
 };
-
-
-// ==================================
-// Export Controllers
-// ==================================
 
 module.exports = {
   createSchedule,
