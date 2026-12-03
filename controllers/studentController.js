@@ -2,13 +2,15 @@
 const User = require("../models/User");
 const Schedule = require("../models/Schedule");
 
-// ==================================
-// Get My Schedule
-// ==================================
+const {
+  normalizeDepartment,
+  normalizeAcademicYear,
+  normalizeSemester,
+} = require("../utils/academicNormalization");
 
+// Get My Schedule
 const getMySchedule = async (req, res) => {
   try {
-    // Get Student From Database
     const student = await User.findById(req.user.id).select(
       "-password"
     );
@@ -20,7 +22,6 @@ const getMySchedule = async (req, res) => {
       });
     }
 
-    // Check Student Role
     if (student.role !== "student") {
       return res.status(403).json({
         success: false,
@@ -28,11 +29,22 @@ const getMySchedule = async (req, res) => {
       });
     }
 
-    // Check Academic Information
+    const studentDepartment = normalizeDepartment(
+      student.department
+    );
+
+    const studentYear = normalizeAcademicYear(
+      student.academicYear
+    );
+
+    const studentSemester = normalizeSemester(
+      student.semester
+    );
+
     if (
-      !student.department ||
-      !student.academicYear ||
-      !student.semester
+      !studentDepartment ||
+      !studentYear ||
+      !studentSemester
     ) {
       return res.status(400).json({
         success: false,
@@ -40,27 +52,36 @@ const getMySchedule = async (req, res) => {
       });
     }
 
-    // Find Matching Schedules
-    const schedules = await Schedule.find({
-      academicYear: student.academicYear,
-      semester: student.semester,
-    })
+    // جلب المحاضرات مع بيانات المواد المرتبطة بها
+    const allSchedules = await Schedule.find({})
       .populate({
         path: "subject",
-        match: {
-          department: student.department,
-        },
-        select: "name code department",
+        select: "name code department academicYear semester",
       })
       .sort({
         day: 1,
         startTime: 1,
       });
 
-    // Filter Matching Subjects
-    const studentSchedules = schedules.filter(
-      (schedule) => schedule.subject !== null
-    );
+    // توحيد البيانات ومطابقتها مع بيانات الطالب
+    const studentSchedules = allSchedules.filter((schedule) => {
+      const subject = schedule.subject;
+
+      if (!subject) return false;
+
+      return (
+        normalizeDepartment(subject.department) ===
+          studentDepartment &&
+        normalizeAcademicYear(subject.academicYear) ===
+          studentYear &&
+        normalizeSemester(subject.semester) ===
+          studentSemester &&
+        normalizeAcademicYear(schedule.academicYear) ===
+          studentYear &&
+        normalizeSemester(schedule.semester) ===
+          studentSemester
+      );
+    });
 
     return res.status(200).json({
       success: true,
@@ -73,7 +94,6 @@ const getMySchedule = async (req, res) => {
       },
       schedule: studentSchedules,
     });
-
   } catch (error) {
     console.error("Get My Schedule Error:", error);
 
@@ -83,10 +103,6 @@ const getMySchedule = async (req, res) => {
     });
   }
 };
-
-// ==================================
-// Export
-// ==================================
 
 module.exports = {
   getMySchedule,

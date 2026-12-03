@@ -36,9 +36,11 @@ const connectDB = async () => {
       });
   }
 
-  try {
-    await cached.promise;
-    return mongoose.connection;
+  try {await cached.promise;
+
+console.log("MongoDB Connected Successfully");
+
+return mongoose.connection;
   } catch (error) {
     cached.promise = null;
     throw error;

@@ -4,131 +4,39 @@ const Subject = require("../models/Subject");
 const Schedule = require("../models/Schedule");
 const User = require("../models/User");
 
-// ==========================================
-// 1. توحيد الأقسام الدراسية
-// ==========================================
+const {
+  normalizeDepartment,
+  normalizeAcademicYear,
+  normalizeSemester,
+} = require("../utils/academicNormalization");
 
-const departmentGroups = {
-  chemistry: ["chemistry", "كيمياء", "كمياء"],
-  physics: ["physics", "فيزياء"],
-  biology: ["biology", "أحياء", "احياء"],
-  mathematics: ["mathematics", "رياضيات"],
-};
+// ==================================
+// Helpers
+// ==================================
 
-// ==========================================
-// 2. توحيد السنوات الدراسية
-// ==========================================
+// جلب القسم المسؤول عنه من قاعدة البيانات
+const getManagedDepartment = async (req) => {
+  const user = await User.findById(req.user.id).select(
+    "managedDepartment role"
+  );
 
-const academicYearGroups = {
-  "first year": [
-    "first year",
-    "الأولى",
-    "الاولى",
-    "الفرقة الأولى",
-    "الفرقة الاولى",
-    "الفرقة الأولى",
-    "اولى",
-  ],
-
-  "second year": [
-    "second year",
-    "التانية",
-    "الثانية",
-    "التانيه",
-    "الفرقة الثانية",
-    "الفرقة التانية",
-    "تانية",
-    "ثانية",
-  ],
-
-  "third year": [
-    "third year",
-    "التالته",
-    "الثالثة",
-    "الثالثه",
-    "الفرقة الثالثة",
-    "الفرقة التالته",
-    "تالتة",
-    "ثالثة",
-  ],
-
-  "fourth year": [
-    "fourth year",
-    "الرابعة",
-    "الرابعه",
-    "الفرقة الرابعة",
-    "رابعة",
-    "رابعه",
-  ],
-};
-
-// ==========================================
-// 3. توحيد الفصول الدراسية
-// ==========================================
-
-const semesterGroups = {
-  first: [
-    "first",
-    "first semester",
-    "الترم الأول",
-    "الترم الاول",
-    "الفصل الأول",
-    "الفصل الاول",
-  ],
-
-  second: [
-    "second",
-    "second semester",
-    "الترم الثاني",
-    "الترم التاني",
-    "الفصل الثاني",
-    "الفصل التاني",
-  ],
-
-  summer: [
-    "summer",
-    "summer semester",
-    "الترم الصيفي",
-    "الفصل الصيفي",
-  ],
-};
-
-// ==========================================
-// 4. تنظيف النصوص وتوحيدها
-// ==========================================
-
-const cleanText = (value) => {
-  return String(value || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[أإآ]/g, "ا")
-    .replace(/ة/g, "ه")
-    .replace(/\s+/g, " ");
-};
-
-const normalizeValue = (value, groups) => {
-  const cleanedValue = cleanText(value);
-
-  if (!cleanedValue) return "";
-
-  for (const [canonicalValue, aliases] of Object.entries(groups)) {
-    const allValues = [canonicalValue, ...aliases];
-
-    const matched = allValues.some(
-      (item) => cleanText(item) === cleanedValue
-    );
-
-    if (matched) {
-      return canonicalValue;
-    }
+  if (!user || user.role !== "department_admin") {
+    return null;
   }
 
-  return cleanedValue;
+  return normalizeDepartment(user.managedDepartment);
 };
 
-// ==========================================
-// 5. إنشاء مادة - الأدمن فقط
-// ==========================================
+const isSuperAdmin = (req) => {
+  return (
+    req.user.role === "super_admin" ||
+    req.user.role === "admin"
+  );
+};
+
+// ==================================
+// Create Subject
+// ==================================
 
 const createSubject = async (req, res) => {
   try {
@@ -147,8 +55,46 @@ const createSubject = async (req, res) => {
     if (!name || !code || !department || !academicYear) {
       return res.status(400).json({
         success: false,
-        message:
-          "Name, code, department and academic year are required",
+        message: "Name, code, department and academic year are required",
+      });
+    }
+
+    let normalizedDepartment;
+
+    if (isSuperAdmin(req)) {
+      normalizedDepartment = normalizeDepartment(department);
+    } else if (req.user.role === "department_admin") {
+      normalizedDepartment = await getManagedDepartment(req);
+
+      if (!normalizedDepartment) {
+        return res.status(403).json({
+          success: false,
+          message: "No department assigned to this admin",
+        });
+      }
+
+      const requestedDepartment = normalizeDepartment(department);
+
+      if (requestedDepartment !== normalizedDepartment) {
+        return res.status(403).json({
+          success: false,
+          message: "You can only create subjects for your department",
+        });
+      }
+    } else {
+      return res.status(403).json({
+        success: false,
+        message: "Access denied",
+      });
+    }
+
+    const normalizedYear = normalizeAcademicYear(academicYear);
+    const normalizedSemester = normalizeSemester(semester || "First");
+
+    if (!normalizedDepartment || !normalizedYear || !normalizedSemester) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid department, academic year or semester",
       });
     }
 
@@ -169,9 +115,9 @@ const createSubject = async (req, res) => {
       name: name.trim(),
       code: normalizedCode,
       description,
-      department: department.trim(),
-      academicYear: academicYear.trim(),
-      semester: semester || "First",
+      department: normalizedDepartment,
+      academicYear: normalizedYear,
+      semester: normalizedSemester,
       instructor,
       credits,
       image,
@@ -199,42 +145,69 @@ const createSubject = async (req, res) => {
   }
 };
 
-// ==========================================
-// 6. عرض المواد
-// الأدمن يرى كل المواد
-// الطالب يرى مواد قسمه وسنته وترمه
-// ==========================================
+// ==================================
+// Get All Subjects
+// ==================================
 
 const getAllSubjects = async (req, res) => {
   try {
-    let filter = {};
+    if (isSuperAdmin(req)) {
+      const subjects = await Subject.find({}).sort({
+        createdAt: -1,
+      });
 
-    if (req.user.role !== "admin") {
-      const user = await User.findById(req.user.id).select(
-        "department academicYear semester role"
+      return res.status(200).json({
+        success: true,
+        count: subjects.length,
+        subjects,
+      });
+    }
+
+    const user = await User.findById(req.user.id).select(
+      "department managedDepartment academicYear semester role"
+    );
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found",
+      });
+    }
+
+    // Department Admin sees their department only
+    if (user.role === "department_admin") {
+      const managedDepartment = normalizeDepartment(
+        user.managedDepartment
       );
 
-      if (!user) {
-        return res.status(404).json({
+      if (!managedDepartment) {
+        return res.status(403).json({
           success: false,
-          message: "User not found",
+          message: "No department assigned to this admin",
         });
       }
 
-      const studentDepartment = normalizeValue(
-        user.department,
-        departmentGroups
+      const allSubjects = await Subject.find({}).sort({
+        createdAt: -1,
+      });
+
+      const subjects = allSubjects.filter(
+        (subject) =>
+          normalizeDepartment(subject.department) === managedDepartment
       );
 
-      const studentYear = normalizeValue(
-        user.academicYear,
-        academicYearGroups
-      );
+      return res.status(200).json({
+        success: true,
+        count: subjects.length,
+        subjects,
+      });
+    }
 
-      const studentSemester = normalizeValue(
-        user.semester,
-        semesterGroups
-      );
+    // Student sees department + academic year + semester
+    if (user.role === "student") {
+      const studentDepartment = normalizeDepartment(user.department);
+      const studentYear = normalizeAcademicYear(user.academicYear);
+      const studentSemester = normalizeSemester(user.semester);
 
       if (
         !studentDepartment ||
@@ -249,48 +222,17 @@ const getAllSubjects = async (req, res) => {
         });
       }
 
-      // جلب المواد ثم المقارنة بعد توحيد القيم
       const allSubjects = await Subject.find({}).sort({
         createdAt: -1,
       });
 
       const subjects = allSubjects.filter((subject) => {
-        const subjectDepartment = normalizeValue(
-          subject.department,
-          departmentGroups
-        );
-
-        const subjectYear = normalizeValue(
-          subject.academicYear,
-          academicYearGroups
-        );
-
-        const subjectSemester = normalizeValue(
-          subject.semester,
-          semesterGroups
-        );
-
         return (
-          subjectDepartment === studentDepartment &&
-          subjectYear === studentYear &&
-          subjectSemester === studentSemester
+          normalizeDepartment(subject.department) === studentDepartment &&
+          normalizeAcademicYear(subject.academicYear) === studentYear &&
+          normalizeSemester(subject.semester) === studentSemester
         );
       });
-
-      console.log("========== SUBJECT FILTER DEBUG ==========");
-      console.log("Student:", {
-        department: user.department,
-        academicYear: user.academicYear,
-        semester: user.semester,
-      });
-      console.log("Normalized Student:", {
-        department: studentDepartment,
-        academicYear: studentYear,
-        semester: studentSemester,
-      });
-      console.log("Total Subjects:", allSubjects.length);
-      console.log("Matched Subjects:", subjects.length);
-      console.log("==========================================");
 
       return res.status(200).json({
         success: true,
@@ -299,15 +241,9 @@ const getAllSubjects = async (req, res) => {
       });
     }
 
-    // الأدمن يرى جميع المواد
-    const subjects = await Subject.find(filter).sort({
-      createdAt: -1,
-    });
-
-    return res.status(200).json({
-      success: true,
-      count: subjects.length,
-      subjects,
+    return res.status(403).json({
+      success: false,
+      message: "Access denied",
     });
   } catch (error) {
     console.error("Get Subjects Error:", error);
@@ -319,9 +255,9 @@ const getAllSubjects = async (req, res) => {
   }
 };
 
-// ==========================================
-// 7. تعديل مادة - الأدمن فقط
-// ==========================================
+// ==================================
+// Update Subject
+// ==================================
 
 const updateSubject = async (req, res) => {
   try {
@@ -343,6 +279,40 @@ const updateSubject = async (req, res) => {
       });
     }
 
+    // Department Admin can only update their own department
+    if (!isSuperAdmin(req)) {
+      const managedDepartment = await getManagedDepartment(req);
+
+      if (!managedDepartment) {
+        return res.status(403).json({
+          success: false,
+          message: "No department assigned to this admin",
+        });
+      }
+
+      if (
+        normalizeDepartment(subject.department) !== managedDepartment
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: "You cannot update subjects outside your department",
+        });
+      }
+
+      if (req.body.department !== undefined) {
+        const requestedDepartment = normalizeDepartment(
+          req.body.department
+        );
+
+        if (requestedDepartment !== managedDepartment) {
+          return res.status(403).json({
+            success: false,
+            message: "You cannot move subjects to another department",
+          });
+        }
+      }
+    }
+
     const allowedFields = [
       "name",
       "code",
@@ -355,6 +325,28 @@ const updateSubject = async (req, res) => {
       "image",
     ];
 
+    const nextDepartment =
+      req.body.department !== undefined
+        ? normalizeDepartment(req.body.department)
+        : normalizeDepartment(subject.department);
+
+    const nextYear =
+      req.body.academicYear !== undefined
+        ? normalizeAcademicYear(req.body.academicYear)
+        : normalizeAcademicYear(subject.academicYear);
+
+    const nextSemester =
+      req.body.semester !== undefined
+        ? normalizeSemester(req.body.semester)
+        : normalizeSemester(subject.semester);
+
+    if (!nextDepartment || !nextYear || !nextSemester) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid department, academic year or semester",
+      });
+    }
+
     allowedFields.forEach((field) => {
       if (req.body[field] !== undefined) {
         subject[field] =
@@ -363,6 +355,10 @@ const updateSubject = async (req, res) => {
             : req.body[field];
       }
     });
+
+    subject.department = nextDepartment;
+    subject.academicYear = nextYear;
+    subject.semester = nextSemester;
 
     if (req.body.code !== undefined) {
       subject.code = req.body.code.trim().toUpperCase();
@@ -392,9 +388,9 @@ const updateSubject = async (req, res) => {
   }
 };
 
-// ==========================================
-// 8. حذف مادة - الأدمن فقط
-// ==========================================
+// ==================================
+// Delete Subject
+// ==================================
 
 const deleteSubject = async (req, res) => {
   try {
@@ -414,6 +410,27 @@ const deleteSubject = async (req, res) => {
         success: false,
         message: "Subject not found",
       });
+    }
+
+    // Department Admin can only delete their own department
+    if (!isSuperAdmin(req)) {
+      const managedDepartment = await getManagedDepartment(req);
+
+      if (!managedDepartment) {
+        return res.status(403).json({
+          success: false,
+          message: "No department assigned to this admin",
+        });
+      }
+
+      if (
+        normalizeDepartment(subject.department) !== managedDepartment
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: "You cannot delete subjects outside your department",
+        });
+      }
     }
 
     const linkedSchedules = await Schedule.countDocuments({
