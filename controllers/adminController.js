@@ -418,71 +418,179 @@ const deleteDepartmentAdmin = async (req, res) => {
 // ==================================
 // Get Admin Dashboard Statistics
 // ==================================
-
 const getAdminDashboard = async (req, res) => {
   try {
-    const [
-      totalStudents,
-      totalDepartmentAdmins,
-      totalSuperAdmins,
-      departments,
-      studentsByDepartment,
-      studentsByYear,
-      recentStudents,
-    ] = await Promise.all([
-      User.countDocuments({ role: "student" }),
+    // جلب بيانات المستخدم الحالية من قاعدة البيانات
+    const currentUser = await User.findById(req.user.id).select(
+      "role department managedDepartment"
+    );
 
-      User.countDocuments({ role: "department_admin" }),
+    if (!currentUser) {
+      return res.status(401).json({
+        success: false,
+        message: "User not found",
+      });
+    }
 
-      User.countDocuments({ role: "super_admin" }),
+    // ==================================
+    // Super Admin Dashboard
+    // ==================================
 
-      User.distinct("department", {
-        role: "student",
-        department: { $nin: ["", null] },
-      }),
-
-      User.aggregate([
-        { $match: { role: "student" } },
-        {
-          $group: {
-            _id: "$department",
-            count: { $sum: 1 },
-          },
-        },
-        { $sort: { count: -1 } },
-      ]),
-
-      User.aggregate([
-        { $match: { role: "student" } },
-        {
-          $group: {
-            _id: "$academicYear",
-            count: { $sum: 1 },
-          },
-        },
-        { $sort: { count: -1 } },
-      ]),
-
-      User.find({ role: "student" })
-        .select("name email department academicYear createdAt")
-        .sort({ createdAt: -1 })
-        .limit(5),
-    ]);
-
-    return res.status(200).json({
-      success: true,
-
-      stats: {
+    if (currentUser.role === "super_admin") {
+      const [
         totalStudents,
         totalDepartmentAdmins,
         totalSuperAdmins,
-        totalDepartments: departments.length,
-      },
+        departments,
+        studentsByDepartment,
+        studentsByYear,
+        recentStudents,
+      ] = await Promise.all([
+        User.countDocuments({ role: "student" }),
 
-      studentsByDepartment,
-      studentsByYear,
-      recentStudents,
+        User.countDocuments({ role: "department_admin" }),
+
+        User.countDocuments({ role: "super_admin" }),
+
+        User.distinct("department", {
+          role: "student",
+          department: { $nin: ["", null] },
+        }),
+
+        User.aggregate([
+          { $match: { role: "student" } },
+          {
+            $group: {
+              _id: "$department",
+              count: { $sum: 1 },
+            },
+          },
+          { $sort: { count: -1 } },
+        ]),
+
+        User.aggregate([
+          { $match: { role: "student" } },
+          {
+            $group: {
+              _id: "$academicYear",
+              count: { $sum: 1 },
+            },
+          },
+          { $sort: { count: -1 } },
+        ]),
+
+        User.find({ role: "student" })
+          .select("name email department academicYear createdAt")
+          .sort({ createdAt: -1 })
+          .limit(5),
+      ]);
+
+      return res.status(200).json({
+        success: true,
+        dashboardType: "super_admin",
+
+        stats: {
+          totalStudents,
+          totalDepartmentAdmins,
+          totalSuperAdmins,
+          totalDepartments: departments.length,
+        },
+
+        studentsByDepartment,
+        studentsByYear,
+        recentStudents,
+      });
+    }
+
+    // ==================================
+    // Department Admin Dashboard
+    // ==================================
+
+    if (currentUser.role === "department_admin") {
+      // تحديد القسم من قاعدة البيانات فقط
+      const department = normalizeDepartment(
+        currentUser.managedDepartment || currentUser.department
+      );
+
+      if (!department) {
+        return res.status(403).json({
+          success: false,
+          message: "No valid managed department assigned to this account",
+        });
+      }
+
+      // كل الاستعلامات مقيدة بقسم مسؤول القسم
+      const studentFilter = {
+        role: "student",
+        department,
+      };
+
+      const [
+        totalStudents,
+        departments,
+        studentsByYear,
+        recentStudents,
+      ] = await Promise.all([
+        User.countDocuments(studentFilter),
+
+        User.distinct("department", studentFilter),
+
+        User.aggregate([
+          { $match: studentFilter },
+          {
+            $group: {
+              _id: "$academicYear",
+              count: { $sum: 1 },
+            },
+          },
+          { $sort: { count: -1 } },
+        ]),
+
+        User.find(studentFilter)
+          .select("name email department academicYear createdAt")
+          .sort({ createdAt: -1 })
+          .limit(5),
+      ]);
+
+      const totalDepartmentAdmins = await User.countDocuments({
+        role: "department_admin",
+        managedDepartment: department,
+      });
+
+      return res.status(200).json({
+        success: true,
+        dashboardType: "department_admin",
+
+        department,
+
+        stats: {
+          totalStudents,
+          totalDepartmentAdmins,
+          totalSuperAdmins: 0,
+          totalDepartments: departments.length,
+        },
+
+        studentsByDepartment: [
+          {
+            _id: department,
+            count: totalStudents,
+          },
+        ],
+
+        studentsByYear,
+        recentStudents,
+      });
+    }
+
+    // ==================================
+    // Unauthorized Roles
+    // ==================================
+
+    return res.status(403).json({
+      success: false,
+      message: "You are not authorized to access this dashboard",
     });
+
   } catch (error) {
     console.error("Get Admin Dashboard Error:", error);
 
@@ -492,6 +600,7 @@ const getAdminDashboard = async (req, res) => {
     });
   }
 };
+
 
 // ==================================
 // Export Controllers

@@ -34,13 +34,12 @@ const superAdmin = (req, res, next) => {
 // ==================================
 // Admin Dashboard - Super Admin Only
 // ==================================
-
 router.get(
   "/dashboard",
   protect,
-  superAdmin,
   getAdminDashboard
 );
+
 
 // ==================================
 // Students Management
