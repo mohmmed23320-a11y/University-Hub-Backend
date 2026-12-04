@@ -17,7 +17,7 @@ const subjectFields = "name code department academicYear semester";
 // ==================================
 
 const isSuperAdmin = (req) => {
-  return ["super_admin", "admin"].includes(req.user.role);
+  return req.user?.role === "super_admin";
 };
 
 const getCurrentUser = async (req) => {
@@ -124,7 +124,6 @@ const createSchedule = async (req, res) => {
       });
     }
 
-    // Department Admin can create schedules for their department only
     if (!(await canManageDepartment(req, existingSubject))) {
       return res.status(403).json({
         success: false,
@@ -201,7 +200,6 @@ const getAllSchedules = async (req, res) => {
   try {
     let subjects = [];
 
-    // Super Admin sees all subjects
     if (isSuperAdmin(req)) {
       subjects = await Subject.find({}).select(
         "_id department academicYear semester"
@@ -301,7 +299,6 @@ const getAllSchedules = async (req, res) => {
       .populate("subject", subjectFields)
       .sort({ day: 1, startTime: 1 });
 
-    // Students must also match the schedule's academic year and semester
     if (!isSuperAdmin(req)) {
       const user = await getCurrentUser(req);
 
@@ -388,7 +385,6 @@ const updateSchedule = async (req, res) => {
       });
     }
 
-    // Check ownership of the existing schedule
     if (!(await canManageDepartment(req, currentSubject))) {
       return res.status(403).json({
         success: false,
@@ -430,7 +426,6 @@ const updateSchedule = async (req, res) => {
       });
     }
 
-    // Prevent moving a schedule to another department
     if (!(await canManageDepartment(req, selectedSubject))) {
       return res.status(403).json({
         success: false,
@@ -546,7 +541,6 @@ const deleteSchedule = async (req, res) => {
       });
     }
 
-    // Department Admin can delete schedules for their department only
     if (!(await canManageDepartment(req, subject))) {
       return res.status(403).json({
         success: false,

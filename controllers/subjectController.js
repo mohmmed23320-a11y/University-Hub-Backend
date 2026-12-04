@@ -14,7 +14,6 @@ const {
 // Helpers
 // ==================================
 
-// جلب القسم المسؤول عنه من قاعدة البيانات
 const getManagedDepartment = async (req) => {
   const user = await User.findById(req.user.id).select(
     "managedDepartment role"
@@ -27,11 +26,9 @@ const getManagedDepartment = async (req) => {
   return normalizeDepartment(user.managedDepartment);
 };
 
+// Super Admin فقط
 const isSuperAdmin = (req) => {
-  return (
-    req.user.role === "super_admin" ||
-    req.user.role === "admin"
-  );
+  return req.user?.role === "super_admin";
 };
 
 // ==================================
@@ -63,7 +60,7 @@ const createSubject = async (req, res) => {
 
     if (isSuperAdmin(req)) {
       normalizedDepartment = normalizeDepartment(department);
-    } else if (req.user.role === "department_admin") {
+    } else if (req.user?.role === "department_admin") {
       normalizedDepartment = await getManagedDepartment(req);
 
       if (!normalizedDepartment) {
@@ -281,6 +278,13 @@ const updateSubject = async (req, res) => {
 
     // Department Admin can only update their own department
     if (!isSuperAdmin(req)) {
+      if (req.user?.role !== "department_admin") {
+        return res.status(403).json({
+          success: false,
+          message: "Access denied",
+        });
+      }
+
       const managedDepartment = await getManagedDepartment(req);
 
       if (!managedDepartment) {
@@ -361,7 +365,7 @@ const updateSubject = async (req, res) => {
     subject.semester = nextSemester;
 
     if (req.body.code !== undefined) {
-      subject.code = req.body.code.trim().toUpperCase();
+      subject.code = String(req.body.code).trim().toUpperCase();
     }
 
     await subject.save();
@@ -412,8 +416,15 @@ const deleteSubject = async (req, res) => {
       });
     }
 
-    // Department Admin can only delete their own department
+    // Department Admin can only delete subjects in their department
     if (!isSuperAdmin(req)) {
+      if (req.user?.role !== "department_admin") {
+        return res.status(403).json({
+          success: false,
+          message: "Access denied",
+        });
+      }
+
       const managedDepartment = await getManagedDepartment(req);
 
       if (!managedDepartment) {

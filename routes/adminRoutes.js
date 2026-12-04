@@ -4,7 +4,6 @@ const router = express.Router();
 
 // Middlewares
 const protect = require("../middleware/authMiddleware");
-const admin = require("../middleware/adminMiddleware");
 
 // Controllers
 const {
@@ -19,7 +18,10 @@ const {
   deleteDepartmentAdmin,
 } = require("../controllers/adminController");
 
+// ==================================
 // Super Admin Middleware
+// ==================================
+
 const superAdmin = (req, res, next) => {
   if (!req.user || req.user.role !== "super_admin") {
     return res.status(403).json({
@@ -32,26 +34,52 @@ const superAdmin = (req, res, next) => {
 };
 
 // ==================================
-// Admin Dashboard - Super Admin Only
+// Admin Dashboard
+// Super Admin + Department Admin
 // ==================================
+
 router.get(
   "/dashboard",
   protect,
   getAdminDashboard
 );
 
-
 // ==================================
 // Students Management
+// Super Admin Only
 // ==================================
 
-router.get("/students", protect, admin, getAllStudents);
-router.get("/students/:id", protect, admin, getStudentById);
-router.delete("/students/:id", protect, admin, deleteStudent);
-router.put("/students/:id", protect, admin, updateStudent);
+router.get(
+  "/students",
+  protect,
+  superAdmin,
+  getAllStudents
+);
+
+router.get(
+  "/students/:id",
+  protect,
+  superAdmin,
+  getStudentById
+);
+
+router.delete(
+  "/students/:id",
+  protect,
+  superAdmin,
+  deleteStudent
+);
+
+router.put(
+  "/students/:id",
+  protect,
+  superAdmin,
+  updateStudent
+);
 
 // ==================================
 // Department Admin Management
+// Super Admin Only
 // ==================================
 
 router.get(

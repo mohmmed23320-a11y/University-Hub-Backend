@@ -2,10 +2,10 @@
 const express = require("express");
 const router = express.Router();
 
-// Middleware
+// Middlewares
 const protect = require("../middleware/authMiddleware");
 
-// Controllers
+// Task Controllers
 const {
   createTask,
   getMyTasks,
@@ -13,14 +13,24 @@ const {
   deleteTask,
 } = require("../controllers/taskController");
 
-// All Routes Require Authentication
+// Task Completion Controllers
+const {
+  getTaskProgress,
+} = require("../controllers/taskCompletionController");
+
+// All routes require authentication
 router.use(protect);
 
 // Create Task
 router.post("/", createTask);
 
-// Get My Tasks
+// Get Tasks
 router.get("/", getMyTasks);
+
+// Monitor Academic Task Progress
+// Super Admin: All departments
+// Department Admin: Own department only
+router.get("/:id/progress", getTaskProgress);
 
 // Update Task
 router.put("/:id", updateTask);

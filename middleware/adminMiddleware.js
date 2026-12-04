@@ -2,7 +2,7 @@
 const admin = (req, res, next) => {
   if (
     req.user &&
-    ["admin", "super_admin", "department_admin"].includes(req.user.role)
+    ["super_admin", "department_admin"].includes(req.user.role)
   ) {
     return next();
   }

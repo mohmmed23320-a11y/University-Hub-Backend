@@ -9,6 +9,13 @@ const courseSchema = new mongoose.Schema(
       trim: true,
     },
 
+    code: {
+      type: String,
+      default: "",
+      trim: true,
+      uppercase: true,
+    },
+
     description: {
       type: String,
       required: true,
@@ -42,10 +49,38 @@ const courseSchema = new mongoose.Schema(
       enum: ["Beginner", "Intermediate", "Advanced"],
       default: "Beginner",
     },
+
+    department: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
+    academicYear: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
+    semester: {
+      type: String,
+      enum: ["First", "Second", "Summer"],
+      default: "First",
+    },
+
+    credits: {
+      type: Number,
+      default: 3,
+      min: 1,
+    },
+
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
   },
-  {
-    timestamps: true,
-  }
+  { timestamps: true }
 );
 
 const Course = mongoose.model("Course", courseSchema);

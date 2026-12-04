@@ -15,10 +15,35 @@ const taskSchema = new mongoose.Schema(
       trim: true,
     },
 
+    // personal = Student Task
+    // academic = Department Task
+    type: {
+      type: String,
+      enum: ["personal", "academic"],
+      default: "personal",
+      required: true,
+    },
+
+    // Task owner (for personal tasks)
+    // Task creator (for academic tasks)
     user: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required: true,
+    },
+
+    // Academic department
+    department: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
+    // User who created the task
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
     },
 
     dueDate: {

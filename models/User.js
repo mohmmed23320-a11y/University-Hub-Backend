@@ -23,10 +23,10 @@ const userSchema = new mongoose.Schema(
       minlength: 8,
     },
 
-    // User Role
+    // User Role: 3 roles only
     role: {
       type: String,
-      enum: ["student", "department_admin", "super_admin", "admin"],
+      enum: ["student", "department_admin", "super_admin"],
       default: "student",
     },
 
@@ -37,7 +37,7 @@ const userSchema = new mongoose.Schema(
       trim: true,
     },
 
-    // Department Managed By Admin
+    // Department Managed By Department Admin
     managedDepartment: {
       type: String,
       default: "",
