@@ -1,6 +1,7 @@
 
 const User = require("../models/User");
 const bcrypt = require("bcryptjs");
+const crypto = require("crypto");
 
 const {
   normalizeDepartment,
@@ -162,89 +163,110 @@ const updateStudent = async (req, res) => {
 };
 
 // ==================================
-// Create Department Admin
+// Create / Promote Department Admin
 // ==================================
 
 const createDepartmentAdmin = async (req, res) => {
   try {
-    const { name, email, password, department } = req.body;
+    const { email } = req.body;
 
-    if (!name || !email || !password || !department) {
+    // التأكد من وجود الإيميل
+    if (!email || !email.trim()) {
       return res.status(400).json({
         success: false,
-        message: "Name, email, password and department are required",
-      });
-    }
-
-    if (password.length < 8) {
-      return res.status(400).json({
-        success: false,
-        message: "Password must be at least 8 characters",
-      });
-    }
-
-    const normalizedDepartment = normalizeDepartment(department);
-
-    if (!normalizedDepartment) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid department",
+        message: "Student email is required",
       });
     }
 
     const normalizedEmail = email.trim().toLowerCase();
 
+    // البحث عن الطالب الموجود
     const existingUser = await User.findOne({
       email: normalizedEmail,
     });
 
-    if (existingUser) {
-      return res.status(409).json({
+    if (!existingUser) {
+      return res.status(404).json({
         success: false,
-        message: "Email already exists",
+        message: "No student found with this email",
       });
     }
 
-    const hashedPassword = await bcrypt.hash(password, 12);
+    // منع ترقية Super Admin
+    if (existingUser.role === "super_admin") {
+      return res.status(403).json({
+        success: false,
+        message: "Cannot change super admin role",
+      });
+    }
 
-    const departmentAdmin = await User.create({
-      name: name.trim(),
-      email: normalizedEmail,
-      password: hashedPassword,
-      role: "department_admin",
-      department: normalizedDepartment,
-      managedDepartment: normalizedDepartment,
-      academicYear: "",
-      semester: "First",
-    });
+    // منع ترقية Admin
+    if (existingUser.role === "admin") {
+      return res.status(409).json({
+        success: false,
+        message: "This user is already an admin",
+      });
+    }
 
-    return res.status(201).json({
+    // منع تكرار الترقية
+    if (existingUser.role === "department_admin") {
+      return res.status(409).json({
+        success: false,
+        message: "This user is already a department admin",
+      });
+    }
+
+    // التأكد من أن الحساب طالب
+    if (existingUser.role !== "student") {
+      return res.status(400).json({
+        success: false,
+        message: "Only students can be promoted",
+      });
+    }
+
+    // أخذ القسم المسجل للطالب تلقائيًا
+    const normalizedDepartment = normalizeDepartment(
+      existingUser.department
+    );
+
+    if (!normalizedDepartment) {
+      return res.status(400).json({
+        success: false,
+        message: "Student does not have a valid department",
+      });
+    }
+
+    // ترقية الطالب مع الاحتفاظ بجميع بياناته
+    existingUser.role = "department_admin";
+    existingUser.department = normalizedDepartment;
+    existingUser.managedDepartment = normalizedDepartment;
+
+    // لا نغيّر الاسم أو الإيميل أو كلمة المرور
+    await existingUser.save();
+
+    return res.status(200).json({
       success: true,
-      message: "Department admin created successfully",
+      message: "Student promoted to department admin successfully",
       departmentAdmin: {
-        id: departmentAdmin._id,
-        name: departmentAdmin.name,
-        email: departmentAdmin.email,
-        role: departmentAdmin.role,
-        managedDepartment: departmentAdmin.managedDepartment,
+        id: existingUser._id,
+        name: existingUser.name,
+        email: existingUser.email,
+        role: existingUser.role,
+        department: existingUser.department,
+        managedDepartment: existingUser.managedDepartment,
       },
     });
-  } catch (error) {
-    console.error("Create Department Admin Error:", error);
 
-    if (error.code === 11000) {
-      return res.status(409).json({
-        success: false,
-        message: "Email already exists",
-      });
-    }
+  } catch (error) {
+    console.error("Promote Student To Department Admin Error:", error);
 
     return res.status(500).json({
       success: false,
-      message: "Server error while creating department admin",
+      message: "Server error while promoting student",
     });
   }
 };
+
 
 // ==================================
 // Get All Department Admins
@@ -394,10 +416,89 @@ const deleteDepartmentAdmin = async (req, res) => {
 };
 
 // ==================================
+// Get Admin Dashboard Statistics
+// ==================================
+
+const getAdminDashboard = async (req, res) => {
+  try {
+    const [
+      totalStudents,
+      totalDepartmentAdmins,
+      totalSuperAdmins,
+      departments,
+      studentsByDepartment,
+      studentsByYear,
+      recentStudents,
+    ] = await Promise.all([
+      User.countDocuments({ role: "student" }),
+
+      User.countDocuments({ role: "department_admin" }),
+
+      User.countDocuments({ role: "super_admin" }),
+
+      User.distinct("department", {
+        role: "student",
+        department: { $nin: ["", null] },
+      }),
+
+      User.aggregate([
+        { $match: { role: "student" } },
+        {
+          $group: {
+            _id: "$department",
+            count: { $sum: 1 },
+          },
+        },
+        { $sort: { count: -1 } },
+      ]),
+
+      User.aggregate([
+        { $match: { role: "student" } },
+        {
+          $group: {
+            _id: "$academicYear",
+            count: { $sum: 1 },
+          },
+        },
+        { $sort: { count: -1 } },
+      ]),
+
+      User.find({ role: "student" })
+        .select("name email department academicYear createdAt")
+        .sort({ createdAt: -1 })
+        .limit(5),
+    ]);
+
+    return res.status(200).json({
+      success: true,
+
+      stats: {
+        totalStudents,
+        totalDepartmentAdmins,
+        totalSuperAdmins,
+        totalDepartments: departments.length,
+      },
+
+      studentsByDepartment,
+      studentsByYear,
+      recentStudents,
+    });
+  } catch (error) {
+    console.error("Get Admin Dashboard Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while fetching dashboard statistics",
+    });
+  }
+};
+
+// ==================================
 // Export Controllers
 // ==================================
 
 module.exports = {
+  getAdminDashboard,
   getAllStudents,
   getStudentById,
   deleteStudent,

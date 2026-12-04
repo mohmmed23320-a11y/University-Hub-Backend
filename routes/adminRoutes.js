@@ -8,6 +8,7 @@ const admin = require("../middleware/adminMiddleware");
 
 // Controllers
 const {
+  getAdminDashboard,
   getAllStudents,
   getStudentById,
   deleteStudent,
@@ -20,7 +21,7 @@ const {
 
 // Super Admin Middleware
 const superAdmin = (req, res, next) => {
-  if (req.user.role !== "super_admin") {
+  if (!req.user || req.user.role !== "super_admin") {
     return res.status(403).json({
       success: false,
       message: "Only Super Admin can access this resource",
@@ -30,22 +31,30 @@ const superAdmin = (req, res, next) => {
   next();
 };
 
-// Admin Dashboard
-router.get("/dashboard", protect, admin, (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: "Welcome to University Hub Admin Dashboard",
-    user: req.user,
-  });
-});
+// ==================================
+// Admin Dashboard - Super Admin Only
+// ==================================
 
+router.get(
+  "/dashboard",
+  protect,
+  superAdmin,
+  getAdminDashboard
+);
+
+// ==================================
 // Students Management
+// ==================================
+
 router.get("/students", protect, admin, getAllStudents);
 router.get("/students/:id", protect, admin, getStudentById);
 router.delete("/students/:id", protect, admin, deleteStudent);
 router.put("/students/:id", protect, admin, updateStudent);
 
+// ==================================
 // Department Admin Management
+// ==================================
+
 router.get(
   "/department-admins",
   protect,
