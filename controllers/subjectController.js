@@ -16,17 +16,18 @@ const {
 
 const getManagedDepartment = async (req) => {
   const user = await User.findById(req.user.id).select(
-    "managedDepartment role"
+    "managedDepartment department role"
   );
 
   if (!user || user.role !== "department_admin") {
     return null;
   }
 
-  return normalizeDepartment(user.managedDepartment);
+  return normalizeDepartment(
+    user.managedDepartment || user.department
+  );
 };
 
-// Super Admin فقط
 const isSuperAdmin = (req) => {
   return req.user?.role === "super_admin";
 };
@@ -174,7 +175,7 @@ const getAllSubjects = async (req, res) => {
     // Department Admin sees their department only
     if (user.role === "department_admin") {
       const managedDepartment = normalizeDepartment(
-        user.managedDepartment
+        user.managedDepartment || user.department
       );
 
       if (!managedDepartment) {

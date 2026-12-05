@@ -51,6 +51,18 @@ const resourceSchema = new mongoose.Schema(
       trim: true,
     },
 
+    filePublicId: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
+    fileResourceType: {
+      type: String,
+      enum: ["image", "raw", "video", "auto"],
+      default: "raw",
+    },
+
     uploadedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

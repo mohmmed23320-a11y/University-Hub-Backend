@@ -1,7 +1,6 @@
 
 const express = require("express");
 const cors = require("cors");
-const path = require("path");
 require("dotenv").config();
 
 const connectDB = require("./config/db");
@@ -21,9 +20,10 @@ const app = express();
 
 // Middlewares
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "10mb" }));
+app.use(express.urlencoded({ extended: true }));
 
-// Connect to MongoDB before handling API requests
+// Database Connection
 app.use(async (req, res, next) => {
   try {
     await connectDB();
@@ -31,18 +31,12 @@ app.use(async (req, res, next) => {
   } catch (error) {
     console.error("Database connection error:", error.message);
 
-    res.status(503).json({
+    return res.status(503).json({
       success: false,
       message: "Database connection failed",
     });
   }
 });
-
-// Static files (for local hosting)
-app.use(
-  "/uploads",
-  express.static(path.join(__dirname, "uploads"))
-);
 
 // API Routes
 app.use("/api/auth", authRoutes);
@@ -55,15 +49,33 @@ app.use("/api/tasks", taskRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/resources", resourceRoutes);
 
-// Test Route
+// Health Check
 app.get("/", (req, res) => {
-  res.status(200).json({
+  return res.status(200).json({
     success: true,
     message: "University Hub API is running",
   });
 });
 
-// Local development server
+// Not Found
+app.use((req, res) => {
+  return res.status(404).json({
+    success: false,
+    message: "API route not found",
+  });
+});
+
+// Global Error Handler
+app.use((error, req, res, next) => {
+  console.error("Global Error:", error);
+
+  return res.status(error.status || 500).json({
+    success: false,
+    message: error.message || "Internal server error",
+  });
+});
+
+// Local Development Server
 if (require.main === module) {
   const PORT = process.env.PORT || 3000;
 
@@ -83,5 +95,5 @@ if (require.main === module) {
   startServer();
 }
 
-// Export Express app for Vercel
+// Vercel Export
 module.exports = app;

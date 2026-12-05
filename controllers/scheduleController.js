@@ -33,7 +33,9 @@ const getManagedDepartment = async (req) => {
     return null;
   }
 
-  return normalizeDepartment(user.managedDepartment);
+  return normalizeDepartment(
+    user.managedDepartment || user.department
+  );
 };
 
 const canManageDepartment = async (req, subject) => {
@@ -216,7 +218,7 @@ const getAllSchedules = async (req, res) => {
 
       if (user.role === "department_admin") {
         const managedDepartment = normalizeDepartment(
-          user.managedDepartment
+          user.managedDepartment || user.department
         );
 
         if (!managedDepartment) {

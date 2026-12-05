@@ -134,6 +134,17 @@ const createCourse = async (req, res) => {
           message: "Your account has no assigned department",
         });
       }
+
+      // مسؤول القسم لا يستطيع إنشاء كورس لقسم آخر
+      if (
+        department !== undefined &&
+        normalizeDepartment(department) !== courseDepartment
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: "You can only create courses for your department",
+        });
+      }
     } else {
       courseDepartment = normalizeDepartment(department);
 
@@ -180,18 +191,37 @@ const createCourse = async (req, res) => {
       });
     }
 
+    const normalizedCode = String(code || "")
+      .trim()
+      .toUpperCase();
+
+    if (normalizedCode) {
+      const existingCourse = await Course.findOne({
+        code: normalizedCode,
+      });
+
+      if (existingCourse) {
+        return res.status(409).json({
+          success: false,
+          message: "Course code already exists",
+        });
+      }
+    }
+
     const course = await Course.create({
       title: title.trim(),
-      code: String(code || "").trim().toUpperCase(),
-      description: String(description || "لا يوجد وصف متاح").trim(),
+      code: normalizedCode,
+      description: String(
+        description || "لا يوجد وصف متاح"
+      ).trim(),
       instructor: String(instructor || "غير محدد").trim(),
       category: String(category || "General").trim(),
       image: image || "",
       duration: duration || "",
       level: level || "Beginner",
       department: courseDepartment,
-      academicYear: academicValidation.normalizedYear,
-      semester: academicValidation.normalizedSemester,
+      academicYear: academicValidation.normalizedYear || "",
+      semester: academicValidation.normalizedSemester || "First",
       credits: parsedCredits,
       createdBy: user._id,
     });
@@ -219,10 +249,12 @@ const getAllCourses = async (req, res) => {
   try {
     const user = await getCurrentUser(req);
 
-    let filter = {};
+    let courses = await Course.find({}).sort({
+      createdAt: -1,
+    });
 
     if (user.role === "super_admin") {
-      filter = {};
+      // Super Admin sees all courses
     } else if (user.role === "department_admin") {
       const department = getManagedDepartment(user);
 
@@ -234,40 +266,40 @@ const getAllCourses = async (req, res) => {
         });
       }
 
-      filter.department = department;
+      courses = courses.filter(
+        (course) =>
+          normalizeDepartment(course.department) === department
+      );
     } else if (user.role === "student") {
       const department = normalizeDepartment(user.department);
+      const academicYear = normalizeAcademicYear(
+        user.academicYear
+      );
+      const semester = normalizeSemester(user.semester);
 
-      if (!department) {
+      if (!department || !academicYear || !semester) {
         return res.status(200).json({
           success: true,
           count: 0,
           courses: [],
+          message: "Please complete your academic profile first",
         });
       }
 
-      filter.department = department;
-
-      const academicYear = normalizeAcademicYear(user.academicYear);
-      const semester = normalizeSemester(user.semester);
-
-      if (academicYear) {
-        filter.academicYear = academicYear;
-      }
-
-      if (semester) {
-        filter.semester = semester;
-      }
+      courses = courses.filter((course) => {
+        return (
+          normalizeDepartment(course.department) === department &&
+          normalizeAcademicYear(course.academicYear) ===
+            academicYear &&
+          normalizeSemester(course.semester) === semester
+        );
+      });
     } else {
       return res.status(403).json({
         success: false,
         message: "Access denied",
       });
     }
-
-    const courses = await Course.find(filter).sort({
-      createdAt: -1,
-    });
 
     return res.status(200).json({
       success: true,
@@ -306,7 +338,14 @@ const updateCourse = async (req, res) => {
       });
     }
 
-    let course;
+    const course = await Course.findById(req.params.id);
+
+    if (!course) {
+      return res.status(404).json({
+        success: false,
+        message: "Course not found",
+      });
+    }
 
     if (user.role === "department_admin") {
       const department = getManagedDepartment(user);
@@ -318,19 +357,12 @@ const updateCourse = async (req, res) => {
         });
       }
 
-      course = await Course.findOne({
-        _id: req.params.id,
-        department,
-      });
-    } else {
-      course = await Course.findById(req.params.id);
-    }
-
-    if (!course) {
-      return res.status(404).json({
-        success: false,
-        message: "Course not found or access denied",
-      });
+      if (normalizeDepartment(course.department) !== department) {
+        return res.status(403).json({
+          success: false,
+          message: "You cannot update courses outside your department",
+        });
+      }
     }
 
     const {
@@ -360,7 +392,23 @@ const updateCourse = async (req, res) => {
     }
 
     if (code !== undefined) {
-      course.code = String(code).trim().toUpperCase();
+      const normalizedCode = String(code).trim().toUpperCase();
+
+      if (normalizedCode) {
+        const existingCourse = await Course.findOne({
+          code: normalizedCode,
+          _id: { $ne: course._id },
+        });
+
+        if (existingCourse) {
+          return res.status(409).json({
+            success: false,
+            message: "Course code already exists",
+          });
+        }
+      }
+
+      course.code = normalizedCode;
     }
 
     if (description !== undefined) {
@@ -432,7 +480,7 @@ const updateCourse = async (req, res) => {
       course.credits = parsedCredits;
     }
 
-    // Only Super Admin can change a course department.
+    // تغيير القسم مسموح للـ Super Admin فقط
     if (department !== undefined) {
       if (user.role !== "super_admin") {
         return res.status(403).json({
@@ -492,7 +540,14 @@ const deleteCourse = async (req, res) => {
       });
     }
 
-    let course;
+    const course = await Course.findById(req.params.id);
+
+    if (!course) {
+      return res.status(404).json({
+        success: false,
+        message: "Course not found",
+      });
+    }
 
     if (user.role === "department_admin") {
       const department = getManagedDepartment(user);
@@ -504,20 +559,15 @@ const deleteCourse = async (req, res) => {
         });
       }
 
-      course = await Course.findOneAndDelete({
-        _id: req.params.id,
-        department,
-      });
-    } else {
-      course = await Course.findByIdAndDelete(req.params.id);
+      if (normalizeDepartment(course.department) !== department) {
+        return res.status(403).json({
+          success: false,
+          message: "You cannot delete courses outside your department",
+        });
+      }
     }
 
-    if (!course) {
-      return res.status(404).json({
-        success: false,
-        message: "Course not found or access denied",
-      });
-    }
+    await Course.findByIdAndDelete(req.params.id);
 
     return res.status(200).json({
       success: true,

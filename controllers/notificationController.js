@@ -1,6 +1,11 @@
 
 const mongoose = require("mongoose");
 const Notification = require("../models/Notification");
+const User = require("../models/User");
+
+const {
+  normalizeDepartment,
+} = require("../utils/academicNormalization");
 
 // ==================================
 // Create Notification
@@ -8,27 +13,99 @@ const Notification = require("../models/Notification");
 
 const createNotification = async (req, res) => {
   try {
-    const { user, title, message, type } = req.body;
+    const {
+      user: recipientId,
+      title,
+      message,
+      type,
+    } = req.body;
 
-    if (!user || !title || !message) {
+    if (!recipientId || !title || !message) {
       return res.status(400).json({
         success: false,
         message: "User, title and message are required",
       });
     }
 
-    if (!mongoose.Types.ObjectId.isValid(user)) {
+    if (!mongoose.Types.ObjectId.isValid(recipientId)) {
       return res.status(400).json({
         success: false,
         message: "Invalid user ID",
       });
     }
 
+    if (
+      typeof title !== "string" ||
+      !title.trim() ||
+      typeof message !== "string" ||
+      !message.trim()
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Title and message must be valid text",
+      });
+    }
+
+    const allowedTypes = [
+      "assignment",
+      "course",
+      "schedule",
+      "system",
+      "general",
+    ];
+
+    const notificationType = type || "general";
+
+    if (!allowedTypes.includes(notificationType)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid notification type",
+      });
+    }
+
+    const recipient = await User.findById(recipientId).select(
+      "role department managedDepartment"
+    );
+
+    if (!recipient) {
+      return res.status(404).json({
+        success: false,
+        message: "Notification recipient not found",
+      });
+    }
+
+    if (req.user.role === "department_admin") {
+      const managedDepartment = normalizeDepartment(
+        req.user.managedDepartment || req.user.department
+      );
+
+      const recipientDepartment = normalizeDepartment(
+        recipient.department
+      );
+
+      if (
+        recipient.role !== "student" ||
+        !managedDepartment ||
+        recipientDepartment !== managedDepartment
+      ) {
+        return res.status(403).json({
+          success: false,
+          message:
+            "You can only send notifications to students in your department",
+        });
+      }
+    } else if (req.user.role !== "super_admin") {
+      return res.status(403).json({
+        success: false,
+        message: "You are not allowed to create notifications",
+      });
+    }
+
     const notification = await Notification.create({
-      user,
-      title,
-      message,
-      type,
+      user: recipient._id,
+      title: title.trim(),
+      message: message.trim(),
+      type: notificationType,
     });
 
     return res.status(201).json({
@@ -36,7 +113,6 @@ const createNotification = async (req, res) => {
       message: "Notification created successfully",
       notification,
     });
-
   } catch (error) {
     console.error("Create Notification Error:", error);
 
@@ -69,7 +145,6 @@ const getMyNotifications = async (req, res) => {
       unreadCount,
       notifications,
     });
-
   } catch (error) {
     console.error("Get Notifications Error:", error);
 
@@ -101,7 +176,7 @@ const markAsRead = async (req, res) => {
         user: req.user.id,
       },
       {
-        read: true,
+        $set: { read: true },
       },
       {
         new: true,
@@ -121,7 +196,6 @@ const markAsRead = async (req, res) => {
       message: "Notification marked as read",
       notification,
     });
-
   } catch (error) {
     console.error("Mark Notification Error:", error);
 
@@ -153,7 +227,6 @@ const markAllAsRead = async (req, res) => {
       message: "All notifications marked as read",
       modifiedCount: result.modifiedCount,
     });
-
   } catch (error) {
     console.error("Mark All Notifications Error:", error);
 
@@ -195,7 +268,6 @@ const deleteNotification = async (req, res) => {
       success: true,
       message: "Notification deleted successfully",
     });
-
   } catch (error) {
     console.error("Delete Notification Error:", error);
 
@@ -221,7 +293,6 @@ const deleteAllNotifications = async (req, res) => {
       message: "All notifications deleted successfully",
       deletedCount: result.deletedCount,
     });
-
   } catch (error) {
     console.error("Delete All Notifications Error:", error);
 

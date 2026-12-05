@@ -2,6 +2,12 @@
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 
+const ALLOWED_ROLES = [
+  "super_admin",
+  "department_admin",
+  "student",
+];
+
 const protect = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;
@@ -22,7 +28,10 @@ const protect = async (req, res, next) => {
 
     const token = authHeader.split(" ")[1];
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(
+      token,
+      process.env.JWT_SECRET
+    );
 
     if (!decoded.id) {
       return res.status(401).json({
@@ -31,7 +40,7 @@ const protect = async (req, res, next) => {
       });
     }
 
-    // Get the latest user data from database
+    // Always retrieve the current role from the database.
     const user = await User.findById(decoded.id).select(
       "_id name email role department managedDepartment academicYear semester"
     );
@@ -43,36 +52,25 @@ const protect = async (req, res, next) => {
       });
     }
 
-    // Legacy admin role is treated as Department Admin
-    const currentRole =
-      user.role === "admin" ? "department_admin" : user.role;
-
-    const allowedRoles = [
-      "super_admin",
-      "department_admin",
-      "student",
-    ];
-
-    if (!allowedRoles.includes(currentRole)) {
+    if (!ALLOWED_ROLES.includes(user.role)) {
       return res.status(403).json({
         success: false,
         message: "Invalid user role",
       });
     }
 
-    // Always trust the current database role, not the old token role
     req.user = {
       id: user._id.toString(),
       name: user.name,
       email: user.email,
-      role: currentRole,
+      role: user.role,
       department: user.department,
       managedDepartment: user.managedDepartment,
       academicYear: user.academicYear,
       semester: user.semester,
     };
 
-    next();
+    return next();
   } catch (error) {
     console.error("Authentication Error:", error);
 

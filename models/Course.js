@@ -80,7 +80,9 @@ const courseSchema = new mongoose.Schema(
       default: null,
     },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+  }
 );
 
 const Course = mongoose.model("Course", courseSchema);

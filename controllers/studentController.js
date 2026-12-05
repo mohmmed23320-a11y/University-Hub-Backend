@@ -8,11 +8,14 @@ const {
   normalizeSemester,
 } = require("../utils/academicNormalization");
 
+// ==================================
 // Get My Schedule
+// ==================================
+
 const getMySchedule = async (req, res) => {
   try {
     const student = await User.findById(req.user.id).select(
-      "-password"
+      "name role department academicYear semester"
     );
 
     if (!student) {
@@ -52,7 +55,7 @@ const getMySchedule = async (req, res) => {
       });
     }
 
-    // جلب المحاضرات مع بيانات المواد المرتبطة بها
+    // جلب الجداول مع بيانات المواد المرتبطة بها
     const allSchedules = await Schedule.find({})
       .populate({
         path: "subject",
@@ -63,11 +66,13 @@ const getMySchedule = async (req, res) => {
         startTime: 1,
       });
 
-    // توحيد البيانات ومطابقتها مع بيانات الطالب
+    // عرض الجداول المطابقة لبيانات الطالب فقط
     const studentSchedules = allSchedules.filter((schedule) => {
       const subject = schedule.subject;
 
-      if (!subject) return false;
+      if (!subject) {
+        return false;
+      }
 
       return (
         normalizeDepartment(subject.department) ===

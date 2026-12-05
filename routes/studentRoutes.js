@@ -10,7 +10,7 @@ const {
   getMySchedule,
 } = require("../controllers/studentController");
 
-// Get Student Personal Schedule
+// Student Personal Schedule
 router.get("/my-schedule", protect, getMySchedule);
 
 module.exports = router;

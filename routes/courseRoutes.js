@@ -1,6 +1,5 @@
 
 const express = require("express");
-
 const router = express.Router();
 
 // Middlewares
@@ -15,20 +14,12 @@ const {
   deleteCourse,
 } = require("../controllers/courseController");
 
-// Get All Courses
-// متاح لأي مستخدم مسجل دخوله
+// جميع المستخدمين المسجلين يمكنهم عرض الكورسات
 router.get("/", protect, getAllCourses);
 
-// Create Course
-// Admin Only
+// Super Admin و Department Admin
 router.post("/", protect, admin, createCourse);
-
-// Update Course
-// Admin Only
 router.put("/:id", protect, admin, updateCourse);
-
-// Delete Course
-// Admin Only
 router.delete("/:id", protect, admin, deleteCourse);
 
 module.exports = router;

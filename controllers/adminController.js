@@ -587,10 +587,7 @@ const getAdminDashboard = async (req, res) => {
       });
     }
 
-    // ==================================
     // Super Admin Dashboard
-    // ==================================
-
     if (currentUser.role === "super_admin") {
       const [
         totalStudents,
@@ -655,10 +652,7 @@ const getAdminDashboard = async (req, res) => {
       });
     }
 
-    // ==================================
     // Department Admin Dashboard
-    // ==================================
-
     if (currentUser.role === "department_admin") {
       const department = normalizeDepartment(
         currentUser.managedDepartment || currentUser.department
@@ -678,14 +672,10 @@ const getAdminDashboard = async (req, res) => {
 
       const [
         totalStudents,
-        departments,
         studentsByYear,
-        recentStudents,
         totalDepartmentAdmins,
       ] = await Promise.all([
         User.countDocuments(studentFilter),
-
-        User.distinct("department", studentFilter),
 
         User.aggregate([
           { $match: studentFilter },
@@ -697,11 +687,6 @@ const getAdminDashboard = async (req, res) => {
           },
           { $sort: { count: -1 } },
         ]),
-
-        User.find(studentFilter)
-          .select("name email department academicYear createdAt")
-          .sort({ createdAt: -1 })
-          .limit(5),
 
         User.countDocuments({
           role: "department_admin",
@@ -717,7 +702,7 @@ const getAdminDashboard = async (req, res) => {
           totalStudents,
           totalDepartmentAdmins,
           totalSuperAdmins: 0,
-          totalDepartments: departments.length,
+          totalDepartments: 1,
         },
         studentsByDepartment: [
           {
@@ -726,7 +711,7 @@ const getAdminDashboard = async (req, res) => {
           },
         ],
         studentsByYear,
-        recentStudents,
+        recentStudents: [],
       });
     }
 
@@ -743,6 +728,7 @@ const getAdminDashboard = async (req, res) => {
     });
   }
 };
+
 
 // ==================================
 // Export Controllers

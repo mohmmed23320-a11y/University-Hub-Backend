@@ -9,6 +9,12 @@ const {
   normalizeSemester,
 } = require("../utils/academicNormalization");
 
+const ALLOWED_ROLES = [
+  "student",
+  "department_admin",
+  "super_admin",
+];
+
 // ==================================
 // Generate JWT
 // ==================================
@@ -56,7 +62,7 @@ const register = async (req, res) => {
       !name.trim() ||
       typeof email !== "string" ||
       !email.trim() ||
-      !password
+      typeof password !== "string"
     ) {
       return res.status(400).json({
         success: false,
@@ -64,7 +70,7 @@ const register = async (req, res) => {
       });
     }
 
-    if (typeof password !== "string" || password.length < 8) {
+    if (password.length < 8) {
       return res.status(400).json({
         success: false,
         message: "Password must be at least 8 characters",
@@ -93,15 +99,15 @@ const register = async (req, res) => {
 
     const normalizedDepartment = department
       ? normalizeDepartment(department)
-      : undefined;
+      : "";
 
     const normalizedYear = academicYear
       ? normalizeAcademicYear(academicYear)
-      : undefined;
+      : "";
 
     const normalizedSemester = semester
       ? normalizeSemester(semester)
-      : undefined;
+      : "First";
 
     if (department && !normalizedDepartment) {
       return res.status(400).json({
@@ -173,6 +179,7 @@ const login = async (req, res) => {
     if (
       typeof email !== "string" ||
       !email.trim() ||
+      typeof password !== "string" ||
       !password
     ) {
       return res.status(400).json({
@@ -211,37 +218,8 @@ const login = async (req, res) => {
       });
     }
 
-    // Migrate legacy admin accounts to department_admin.
-    if (user.role === "admin") {
-      const department = normalizeDepartment(user.department);
-
-      await User.updateOne(
-        { _id: user._id },
-        {
-          $set: {
-            role: "department_admin",
-            ...(department
-              ? { managedDepartment: department }
-              : {}),
-          },
-        }
-      );
-
-      user.role = "department_admin";
-
-      if (department) {
-        user.department = department;
-        user.managedDepartment = department;
-      }
-    }
-
-    const allowedRoles = [
-      "student",
-      "department_admin",
-      "super_admin",
-    ];
-
-    if (!allowedRoles.includes(user.role)) {
+    // Only the three supported roles are accepted.
+    if (!ALLOWED_ROLES.includes(user.role)) {
       return res.status(403).json({
         success: false,
         message: "This account has an invalid role",
@@ -281,18 +259,11 @@ const getProfile = async (req, res) => {
       });
     }
 
-    // Migrate legacy admin accounts.
-    if (user.role === "admin") {
-      const department = normalizeDepartment(user.department);
-
-      user.role = "department_admin";
-
-      if (department) {
-        user.department = department;
-        user.managedDepartment = department;
-      }
-
-      await user.save();
+    if (!ALLOWED_ROLES.includes(user.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "This account has an invalid role",
+      });
     }
 
     return res.status(200).json({
@@ -331,7 +302,7 @@ const updateProfile = async (req, res) => {
       });
     }
 
-    // لا نسمح بتغيير الدور أو managedDepartment من هذا المسار.
+    // Permissions cannot be changed through profile editing.
     if (
       req.body.role !== undefined ||
       req.body.managedDepartment !== undefined
@@ -353,7 +324,7 @@ const updateProfile = async (req, res) => {
       user.name = name.trim();
     }
 
-    // البيانات الأكاديمية قابلة للتعديل للطالب فقط.
+    // Academic information is editable by students only.
     if (
       user.role !== "student" &&
       (
