@@ -18,8 +18,41 @@ const resourceRoutes = require("./routes/resourceRoutes");
 
 const app = express();
 
+// Allowed Frontend Origins
+const allowedOrigins = [
+  "https://university-hub-alpha.vercel.app",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  ...(process.env.FRONTEND_URL || "")
+    .split(",")
+    .map((url) => url.trim())
+    .filter(Boolean),
+];
+
+// CORS Configuration
+const corsOptions = {
+  origin: (origin, callback) => {
+    // Allow requests without an Origin header (e.g. server-to-server)
+    if (!origin || allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+
+    console.warn("Blocked CORS origin:", origin);
+    return callback(null, false);
+  },
+
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+
+  allowedHeaders: ["Content-Type", "Authorization"],
+
+  optionsSuccessStatus: 204,
+
+  maxAge: 86400,
+};
+
 // Middlewares
-app.use(cors());
+app.use(cors(corsOptions));
+
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 
@@ -71,7 +104,7 @@ app.use((error, req, res, next) => {
 
   return res.status(error.status || 500).json({
     success: false,
-    message: error.message || "Internal server error",
+    message: "Internal server error",
   });
 });
 
