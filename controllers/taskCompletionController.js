@@ -7,6 +7,7 @@ const User = require("../models/User");
 
 const {
   normalizeDepartment,
+  getDepartmentValues,
 } = require("../utils/academicNormalization");
 
 // ==================================
@@ -60,21 +61,21 @@ const getTaskProgress = async (req, res) => {
     }
 
     // Get students belonging to the task department.
-    const allStudents = await User.find({
+    const students = await User.find({
       role: "student",
-    }).select("_id name email department");
-
-    const students = allStudents.filter(
-      (student) =>
-        normalizeDepartment(student.department) === taskDepartment
-    );
+      department: { $in: getDepartmentValues(task.department) },
+    })
+      .select("_id name email department")
+      .lean();
 
     const studentIds = students.map((student) => student._id);
 
-    const completions = await TaskCompletion.find({
-      task: task._id,
-      user: { $in: studentIds },
-    });
+    const completions = studentIds.length
+      ? await TaskCompletion.find({
+          task: task._id,
+          user: { $in: studentIds },
+        }).lean()
+      : [];
 
     const completionMap = new Map(
       completions.map((completion) => [

@@ -10,6 +10,9 @@ const {
   normalizeDepartment,
   normalizeAcademicYear,
   normalizeSemester,
+  getDepartmentValues,
+  getAcademicYearValues,
+  getSemesterValues,
 } = require("../utils/academicNormalization");
 
 // ==================================
@@ -275,13 +278,7 @@ const createResource = async (req, res) => {
 
 const getAllResources = async (req, res) => {
   try {
-    const {
-      subject,
-      academicYear,
-      semester,
-      type,
-    } = req.query;
-
+    const { subject, academicYear, semester, type } = req.query;
     const user = req.user;
     const subjectFilter = {};
 
@@ -298,22 +295,16 @@ const getAllResources = async (req, res) => {
         });
       }
 
-      const subjects = await Subject.find({}).select(
-        "_id department academicYear semester"
-      );
-
-      const allowedSubjectIds = subjects
-        .filter((item) => {
-          return (
-            normalizeDepartment(item.department) === department &&
-            normalizeAcademicYear(item.academicYear) === year &&
-            normalizeSemester(item.semester) === studentSemester
-          );
-        })
-        .map((item) => item._id);
+      const allowedSubjects = await Subject.find({
+        department: { $in: getDepartmentValues(user.department) },
+        academicYear: { $in: getAcademicYearValues(user.academicYear) },
+        semester: { $in: getSemesterValues(user.semester) },
+      })
+        .select("_id")
+        .lean();
 
       subjectFilter.subject = {
-        $in: allowedSubjectIds,
+        $in: allowedSubjects.map((item) => item._id),
       };
     } else if (user.role === "department_admin") {
       const department = getManagedDepartment(user);
@@ -325,19 +316,14 @@ const getAllResources = async (req, res) => {
         });
       }
 
-      const subjects = await Subject.find({}).select(
-        "_id department"
-      );
-
-      const allowedSubjectIds = subjects
-        .filter(
-          (item) =>
-            normalizeDepartment(item.department) === department
-        )
-        .map((item) => item._id);
+      const allowedSubjects = await Subject.find({
+        department: { $in: getDepartmentValues(user.managedDepartment || user.department) },
+      })
+        .select("_id")
+        .lean();
 
       subjectFilter.subject = {
-        $in: allowedSubjectIds,
+        $in: allowedSubjects.map((item) => item._id),
       };
     } else if (user.role !== "super_admin") {
       return res.status(403).json({
@@ -356,10 +342,7 @@ const getAllResources = async (req, res) => {
 
       if (subjectFilter.subject) {
         const allowedIds = subjectFilter.subject.$in;
-
-        const isAllowed = allowedIds.some(
-          (id) => id.toString() === subject
-        );
+        const isAllowed = allowedIds.some((id) => id.toString() === subject);
 
         if (!isAllowed) {
           return res.status(200).json({
@@ -375,43 +358,26 @@ const getAllResources = async (req, res) => {
 
     const filter = { ...subjectFilter };
 
-    if (type) {
-      filter.type = type;
-    }
+    if (type) filter.type = type;
 
-    let resources = await Resource.find(filter)
-      .populate(
-        "subject",
-        "name code department academicYear semester"
-      )
-      .populate("uploadedBy", "name")
-      .sort({ createdAt: -1 });
-
-    const requestedYear = academicYear
-      ? normalizeAcademicYear(academicYear)
-      : user.role === "student"
-        ? normalizeAcademicYear(user.academicYear)
-        : null;
+    const requestedYear = academicYear || (user.role === "student" ? user.academicYear : null);
+    const requestedSemester = semester || (user.role === "student" ? user.semester : null);
 
     if (requestedYear) {
-      resources = resources.filter(
-        (item) =>
-          normalizeAcademicYear(item.academicYear) === requestedYear
-      );
+      const yearValues = getAcademicYearValues(requestedYear);
+      if (yearValues.length) filter.academicYear = { $in: yearValues };
     }
-
-    const requestedSemester = semester
-      ? normalizeSemester(semester)
-      : user.role === "student"
-        ? normalizeSemester(user.semester)
-        : null;
 
     if (requestedSemester) {
-      resources = resources.filter(
-        (item) =>
-          normalizeSemester(item.semester) === requestedSemester
-      );
+      const semesterValues = getSemesterValues(requestedSemester);
+      if (semesterValues.length) filter.semester = { $in: semesterValues };
     }
+
+    const resources = await Resource.find(filter)
+      .populate("subject", "name code department academicYear semester")
+      .populate("uploadedBy", "name")
+      .sort({ createdAt: -1 })
+      .lean();
 
     return res.status(200).json({
       success: true,

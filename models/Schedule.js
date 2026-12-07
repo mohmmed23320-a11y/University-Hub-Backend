@@ -74,6 +74,9 @@ const scheduleSchema = new mongoose.Schema(
   }
 );
 
+// Supports targeted schedule retrieval for a subject and academic term.
+scheduleSchema.index({ subject: 1, academicYear: 1, semester: 1, day: 1, startTime: 1 });
+
 const Schedule = mongoose.model("Schedule", scheduleSchema);
 
 module.exports = Schedule;

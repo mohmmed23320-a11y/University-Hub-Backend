@@ -61,6 +61,9 @@ const userSchema = new mongoose.Schema(
   }
 );
 
+// Supports department student lookups used by academic-task progress.
+userSchema.index({ role: 1, department: 1 });
+
 const User = mongoose.model("User", userSchema);
 
 module.exports = User;

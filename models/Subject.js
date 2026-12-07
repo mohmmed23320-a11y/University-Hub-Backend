@@ -63,6 +63,9 @@ const subjectSchema = new mongoose.Schema(
   }
 );
 
+// Supports department/year/semester lookups for student resources and schedules.
+subjectSchema.index({ department: 1, academicYear: 1, semester: 1 });
+
 const Subject = mongoose.model("Subject", subjectSchema);
 
 module.exports = Subject;

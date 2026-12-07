@@ -1,11 +1,14 @@
-
 const User = require("../models/User");
+const Subject = require("../models/Subject");
 const Schedule = require("../models/Schedule");
 
 const {
   normalizeDepartment,
   normalizeAcademicYear,
   normalizeSemester,
+  getDepartmentValues,
+  getAcademicYearValues,
+  getSemesterValues,
 } = require("../utils/academicNormalization");
 
 // ==================================
@@ -14,9 +17,9 @@ const {
 
 const getMySchedule = async (req, res) => {
   try {
-    const student = await User.findById(req.user.id).select(
-      "name role department academicYear semester"
-    );
+    const student = await User.findById(req.user.id)
+      .select("name role department academicYear semester")
+      .lean();
 
     if (!student) {
       return res.status(404).json({
@@ -32,61 +35,42 @@ const getMySchedule = async (req, res) => {
       });
     }
 
-    const studentDepartment = normalizeDepartment(
-      student.department
-    );
+    const studentDepartment = normalizeDepartment(student.department);
+    const studentYear = normalizeAcademicYear(student.academicYear);
+    const studentSemester = normalizeSemester(student.semester);
 
-    const studentYear = normalizeAcademicYear(
-      student.academicYear
-    );
-
-    const studentSemester = normalizeSemester(
-      student.semester
-    );
-
-    if (
-      !studentDepartment ||
-      !studentYear ||
-      !studentSemester
-    ) {
+    if (!studentDepartment || !studentYear || !studentSemester) {
       return res.status(400).json({
         success: false,
         message: "Please complete your academic profile first",
       });
     }
 
-    // جلب الجداول مع بيانات المواد المرتبطة بها
-    const allSchedules = await Schedule.find({})
-      .populate({
-        path: "subject",
-        select: "name code department academicYear semester",
-      })
-      .sort({
-        day: 1,
-        startTime: 1,
-      });
+    // First find only subjects matching the student's academic profile.
+    const matchingSubjects = await Subject.find({
+      department: { $in: getDepartmentValues(student.department) },
+      academicYear: { $in: getAcademicYearValues(student.academicYear) },
+      semester: { $in: getSemesterValues(student.semester) },
+    })
+      .select("_id")
+      .lean();
 
-    // عرض الجداول المطابقة لبيانات الطالب فقط
-    const studentSchedules = allSchedules.filter((schedule) => {
-      const subject = schedule.subject;
+    const subjectIds = matchingSubjects.map((subject) => subject._id);
 
-      if (!subject) {
-        return false;
-      }
-
-      return (
-        normalizeDepartment(subject.department) ===
-          studentDepartment &&
-        normalizeAcademicYear(subject.academicYear) ===
-          studentYear &&
-        normalizeSemester(subject.semester) ===
-          studentSemester &&
-        normalizeAcademicYear(schedule.academicYear) ===
-          studentYear &&
-        normalizeSemester(schedule.semester) ===
-          studentSemester
-      );
-    });
+    // Then fetch only schedules linked to those subjects and matching the student year/semester.
+    const studentSchedules = subjectIds.length
+      ? await Schedule.find({
+          subject: { $in: subjectIds },
+          academicYear: { $in: getAcademicYearValues(student.academicYear) },
+          semester: { $in: getSemesterValues(student.semester) },
+        })
+          .populate({
+            path: "subject",
+            select: "name code department academicYear semester",
+          })
+          .sort({ day: 1, startTime: 1 })
+          .lean()
+      : [];
 
     return res.status(200).json({
       success: true,

@@ -283,7 +283,6 @@ const getProfile = async (req, res) => {
 // ==================================
 // Update Profile
 // ==================================
-
 const updateProfile = async (req, res) => {
   try {
     const {
@@ -291,25 +290,42 @@ const updateProfile = async (req, res) => {
       department,
       academicYear,
       semester,
+      role,
+      managedDepartment,
     } = req.body;
 
-    const user = await User.findById(req.user.id);
+    // Academic information and permissions are managed by Super Admin.
+    const restrictedFields = {
+      department,
+      academicYear,
+      semester,
+      role,
+      managedDepartment,
+    };
 
-    if (!user) {
-      return res.status(404).json({
+    const hasRestrictedFields = Object.values(restrictedFields).some(
+      (value) => value !== undefined
+    );
+
+    if (hasRestrictedFields) {
+      return res.status(403).json({
         success: false,
-        message: "User not found",
+        message:
+          "Academic information and account permissions can only be changed by Super Admin",
       });
     }
 
-    // Permissions cannot be changed through profile editing.
-    if (
-      req.body.role !== undefined ||
-      req.body.managedDepartment !== undefined
-    ) {
-      return res.status(403).json({
+    // Only the name is editable through the profile endpoint.
+    const allowedFields = ["name"];
+    const unsupportedFields = Object.keys(req.body).filter(
+      (field) => !allowedFields.includes(field)
+    );
+
+    if (unsupportedFields.length > 0) {
+      return res.status(400).json({
         success: false,
-        message: "You cannot change account permissions",
+        message: "Unsupported profile fields",
+        fields: unsupportedFields,
       });
     }
 
@@ -321,61 +337,25 @@ const updateProfile = async (req, res) => {
         });
       }
 
-      user.name = name.trim();
+      if (name.trim().length > 100) {
+        return res.status(400).json({
+          success: false,
+          message: "Name cannot exceed 100 characters",
+        });
+      }
     }
 
-    // Academic information is editable by students only.
-    if (
-      user.role !== "student" &&
-      (
-        department !== undefined ||
-        academicYear !== undefined ||
-        semester !== undefined
-      )
-    ) {
-      return res.status(403).json({
+    const user = await User.findById(req.user.id);
+
+    if (!user) {
+      return res.status(404).json({
         success: false,
-        message: "Only students can update academic information",
+        message: "User not found",
       });
     }
 
-    if (department !== undefined) {
-      const normalized = normalizeDepartment(department);
-
-      if (!normalized) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid department",
-        });
-      }
-
-      user.department = normalized;
-    }
-
-    if (academicYear !== undefined) {
-      const normalized = normalizeAcademicYear(academicYear);
-
-      if (!normalized) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid academic year",
-        });
-      }
-
-      user.academicYear = normalized;
-    }
-
-    if (semester !== undefined) {
-      const normalized = normalizeSemester(semester);
-
-      if (!normalized) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid semester",
-        });
-      }
-
-      user.semester = normalized;
+    if (name !== undefined) {
+      user.name = name.trim();
     }
 
     await user.save();
@@ -394,6 +374,7 @@ const updateProfile = async (req, res) => {
     });
   }
 };
+
 
 // ==================================
 // Export Controllers
