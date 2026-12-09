@@ -21,9 +21,9 @@ router.use(protect);
 router.get("/", getAllResources);
 
 // Admin only
-router.post("/", admin, upload.single("file"), createResource);
+router.post("/", admin, upload.single, createResource);
 
-router.put("/:id", admin, upload.single("file"), updateResource);
+router.put("/:id", admin, upload.single, updateResource);
 
 router.delete("/:id", admin, deleteResource);
 
