@@ -1,10 +1,15 @@
-
 const mongoose = require("mongoose");
 const cloudinary = require("cloudinary").v2;
 const path = require("path");
 
 const Resource = require("../models/Resource");
+const ResourceChunk = require("../models/ResourceChunk");
 const Subject = require("../models/Subject");
+
+const { extractPdfPages } = require("../services/pdfExtractor");
+const {
+  indexPdfResource,
+} = require("../services/resourceIndexingService");
 
 const {
   normalizeDepartment,
@@ -14,6 +19,16 @@ const {
   getAcademicYearValues,
   getSemesterValues,
 } = require("../utils/academicNormalization");
+
+const VALID_SEMESTERS = ["First", "Second", "Summer"];
+
+const VALID_RESOURCE_TYPES = [
+  "Lecture",
+  "Summary",
+  "Book",
+  "Exam",
+  "Other",
+];
 
 // ==================================
 // Cloudinary Configuration
@@ -25,39 +40,39 @@ cloudinary.config({
   api_secret: process.env.CLOUDINARY_API_SECRET,
 });
 
-const isCloudinaryConfigured = () => {
-  return Boolean(
+const isCloudinaryConfigured = () =>
+  Boolean(
     process.env.CLOUDINARY_CLOUD_NAME &&
-    process.env.CLOUDINARY_API_KEY &&
-    process.env.CLOUDINARY_API_SECRET
+      process.env.CLOUDINARY_API_KEY &&
+      process.env.CLOUDINARY_API_SECRET
   );
-};
 
 // ==================================
 // Cloudinary Helpers
 // ==================================
 
-const uploadToCloudinary = (file) => {
-  return new Promise((resolve, reject) => {
-    if (!file?.buffer) {
-      return reject(new Error("Uploaded file buffer is missing"));
+const uploadToCloudinary = (file) =>
+  new Promise((resolve, reject) => {
+    if (!file?.buffer || !Buffer.isBuffer(file.buffer)) {
+      return reject(
+        new Error("Uploaded file buffer is missing")
+      );
     }
 
     const extension = path
       .extname(file.originalname)
       .toLowerCase();
 
-    const isImage = [
-      ".jpg",
-      ".jpeg",
-      ".png",
-    ].includes(extension);
+    const isImage = [".jpg", ".jpeg", ".png"].includes(
+      extension
+    );
 
     const resourceType = isImage ? "image" : "raw";
 
     const publicId =
-      `resource-${Date.now()}-${Math.round(Math.random() * 1e9)}` +
-      (isImage ? "" : extension);
+      `resource-${Date.now()}-${Math.round(
+        Math.random() * 1e9
+      )}` + (isImage ? "" : extension);
 
     const stream = cloudinary.uploader.upload_stream(
       {
@@ -67,8 +82,12 @@ const uploadToCloudinary = (file) => {
         overwrite: false,
       },
       (error, result) => {
-        if (error) {
-          return reject(error);
+        if (error) return reject(error);
+
+        if (!result?.secure_url || !result?.public_id) {
+          return reject(
+            new Error("Invalid Cloudinary upload response")
+          );
         }
 
         resolve({
@@ -81,15 +100,12 @@ const uploadToCloudinary = (file) => {
 
     stream.end(file.buffer);
   });
-};
 
 const deleteFromCloudinary = async (
   publicId,
   resourceType = "raw"
 ) => {
-  if (!publicId || !isCloudinaryConfigured()) {
-    return;
-  }
+  if (!publicId || !isCloudinaryConfigured()) return;
 
   try {
     await cloudinary.uploader.destroy(publicId, {
@@ -102,14 +118,63 @@ const deleteFromCloudinary = async (
 };
 
 // ==================================
+// PDF Helpers
+// ==================================
+
+const isPdfFile = (fileName) =>
+  path.extname(fileName || "").toLowerCase() === ".pdf";
+
+const indexPdfSafely = async (
+  resource,
+  subject,
+  fileBuffer
+) => {
+  try {
+    const pages = await extractPdfPages(fileBuffer);
+
+    const result = await indexPdfResource(
+      resource,
+      subject,
+      pages
+    );
+
+    return {
+      status: "completed",
+      chunksCount: result.chunksCount,
+      pagesCount: result.pagesCount,
+    };
+  } catch (error) {
+    console.error("PDF Indexing Error:", error);
+
+    // The resource now points to the new file.
+    // Remove old chunks to prevent AI from using stale content.
+    try {
+      await ResourceChunk.deleteMany({
+        resource: resource._id,
+      });
+    } catch (cleanupError) {
+      console.error(
+        "PDF Chunk Cleanup Error:",
+        cleanupError
+      );
+    }
+
+    return {
+      status: "failed",
+      message:
+        "The file was uploaded, but AI indexing could not be completed.",
+    };
+  }
+};
+
+// ==================================
 // Permissions
 // ==================================
 
-const getManagedDepartment = (user) => {
-  return normalizeDepartment(
+const getManagedDepartment = (user) =>
+  normalizeDepartment(
     user.managedDepartment || user.department
   );
-};
 
 const isAllowedToManageSubject = (user, subject) => {
   if (user.role === "super_admin") {
@@ -127,8 +192,8 @@ const isAllowedToManageSubject = (user, subject) => {
 
   return Boolean(
     managedDepartment &&
-    subjectDepartment &&
-    managedDepartment === subjectDepartment
+      subjectDepartment &&
+      managedDepartment === subjectDepartment
   );
 };
 
@@ -165,6 +230,7 @@ const getSubjectForUser = async (subjectId, user) => {
 
 const createResource = async (req, res) => {
   let uploadedFile = null;
+  let createdResourceId = null;
 
   try {
     const {
@@ -176,10 +242,27 @@ const createResource = async (req, res) => {
       type,
     } = req.body;
 
-    if (!title || !subjectId || !academicYear || !req.file) {
+    if (
+      typeof title !== "string" ||
+      !title.trim() ||
+      !subjectId ||
+      !academicYear ||
+      !req.file
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Title, subject, academic year and file are required",
+        message:
+          "Title, subject, academic year and file are required",
+      });
+    }
+
+    if (
+      type !== undefined &&
+      !VALID_RESOURCE_TYPES.includes(type)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid resource type",
       });
     }
 
@@ -204,13 +287,21 @@ const createResource = async (req, res) => {
 
     const subject = subjectResult.subject;
 
+    const normalizedYear =
+      normalizeAcademicYear(academicYear);
+
+    const subjectYear = normalizeAcademicYear(
+      subject.academicYear
+    );
+
     if (
-      normalizeAcademicYear(academicYear) !==
-      normalizeAcademicYear(subject.academicYear)
+      !normalizedYear ||
+      normalizedYear !== subjectYear
     ) {
       return res.status(400).json({
         success: false,
-        message: "Academic year does not match the selected subject",
+        message:
+          "Academic year does not match the selected subject",
       });
     }
 
@@ -218,12 +309,18 @@ const createResource = async (req, res) => {
       semester || subject.semester
     );
 
+    const subjectSemester = normalizeSemester(
+      subject.semester
+    );
+
     if (
-      resourceSemester !== normalizeSemester(subject.semester)
+      !VALID_SEMESTERS.includes(resourceSemester) ||
+      resourceSemester !== subjectSemester
     ) {
       return res.status(400).json({
         success: false,
-        message: "Semester does not match the selected subject",
+        message:
+          "Semester does not match the selected subject",
       });
     }
 
@@ -231,7 +328,10 @@ const createResource = async (req, res) => {
 
     const resource = await Resource.create({
       title: title.trim(),
-      description: description || "",
+      description:
+        typeof description === "string"
+          ? description.trim()
+          : "",
       subject: subject._id,
       academicYear: subject.academicYear,
       semester: subject.semester,
@@ -243,7 +343,23 @@ const createResource = async (req, res) => {
       uploadedBy: req.user.id,
     });
 
-    const populatedResource = await Resource.findById(resource._id)
+    createdResourceId = resource._id;
+
+    let aiIndexing = {
+      status: "not_applicable",
+    };
+
+    if (isPdfFile(req.file.originalname)) {
+      aiIndexing = await indexPdfSafely(
+        resource,
+        subject,
+        req.file.buffer
+      );
+    }
+
+    const populatedResource = await Resource.findById(
+      resource._id
+    )
       .populate(
         "subject",
         "name code department academicYear semester"
@@ -254,11 +370,33 @@ const createResource = async (req, res) => {
       success: true,
       message: "Resource uploaded successfully",
       resource: populatedResource,
+      aiIndexing,
     });
   } catch (error) {
     console.error("Create Resource Error:", error);
 
-    if (uploadedFile?.publicId) {
+    let canDeleteUploadedFile = !createdResourceId;
+
+    if (createdResourceId) {
+      try {
+        await ResourceChunk.deleteMany({
+          resource: createdResourceId,
+        });
+
+        await Resource.findByIdAndDelete(
+          createdResourceId
+        );
+
+        canDeleteUploadedFile = true;
+      } catch (rollbackError) {
+        console.error(
+          "Create Resource Rollback Error:",
+          rollbackError
+        );
+      }
+    }
+
+    if (canDeleteUploadedFile && uploadedFile?.publicId) {
       await deleteFromCloudinary(
         uploadedFile.publicId,
         uploadedFile.resourceType
@@ -278,16 +416,36 @@ const createResource = async (req, res) => {
 
 const getAllResources = async (req, res) => {
   try {
-    const { subject, academicYear, semester, type } = req.query;
+    const {
+      subject,
+      academicYear,
+      semester,
+      type,
+    } = req.query;
+
     const user = req.user;
     const subjectFilter = {};
 
+    // Student access is restricted to their own
+    // department, academic year and semester.
     if (user.role === "student") {
-      const department = normalizeDepartment(user.department);
-      const year = normalizeAcademicYear(user.academicYear);
-      const studentSemester = normalizeSemester(user.semester);
+      const department = normalizeDepartment(
+        user.department
+      );
 
-      if (!department || !year || !studentSemester) {
+      const year = normalizeAcademicYear(
+        user.academicYear
+      );
+
+      const studentSemester = normalizeSemester(
+        user.semester
+      );
+
+      if (
+        !department ||
+        !year ||
+        !VALID_SEMESTERS.includes(studentSemester)
+      ) {
         return res.status(200).json({
           success: true,
           count: 0,
@@ -296,9 +454,17 @@ const getAllResources = async (req, res) => {
       }
 
       const allowedSubjects = await Subject.find({
-        department: { $in: getDepartmentValues(user.department) },
-        academicYear: { $in: getAcademicYearValues(user.academicYear) },
-        semester: { $in: getSemesterValues(user.semester) },
+        department: {
+          $in: getDepartmentValues(user.department),
+        },
+        academicYear: {
+          $in: getAcademicYearValues(
+            user.academicYear
+          ),
+        },
+        semester: {
+          $in: getSemesterValues(user.semester),
+        },
       })
         .select("_id")
         .lean();
@@ -312,12 +478,17 @@ const getAllResources = async (req, res) => {
       if (!department) {
         return res.status(403).json({
           success: false,
-          message: "No department assigned to this admin",
+          message:
+            "No department assigned to this admin",
         });
       }
 
       const allowedSubjects = await Subject.find({
-        department: { $in: getDepartmentValues(user.managedDepartment || user.department) },
+        department: {
+          $in: getDepartmentValues(
+            user.managedDepartment || user.department
+          ),
+        },
       })
         .select("_id")
         .lean();
@@ -332,6 +503,7 @@ const getAllResources = async (req, res) => {
       });
     }
 
+    // Optional subject filter.
     if (subject) {
       if (!mongoose.Types.ObjectId.isValid(subject)) {
         return res.status(400).json({
@@ -342,7 +514,10 @@ const getAllResources = async (req, res) => {
 
       if (subjectFilter.subject) {
         const allowedIds = subjectFilter.subject.$in;
-        const isAllowed = allowedIds.some((id) => id.toString() === subject);
+
+        const isAllowed = allowedIds.some(
+          (id) => id.toString() === subject
+        );
 
         if (!isAllowed) {
           return res.status(200).json({
@@ -358,23 +533,76 @@ const getAllResources = async (req, res) => {
 
     const filter = { ...subjectFilter };
 
-    if (type) filter.type = type;
+    // Optional resource type filter.
+    if (type) {
+      if (!VALID_RESOURCE_TYPES.includes(type)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid resource type",
+        });
+      }
 
-    const requestedYear = academicYear || (user.role === "student" ? user.academicYear : null);
-    const requestedSemester = semester || (user.role === "student" ? user.semester : null);
+      filter.type = type;
+    }
+
+    // Students cannot override their own academic year.
+    const requestedYear =
+      user.role === "student"
+        ? user.academicYear
+        : academicYear;
+
+    // Students cannot override their own semester.
+    const requestedSemester =
+      user.role === "student"
+        ? user.semester
+        : semester;
 
     if (requestedYear) {
-      const yearValues = getAcademicYearValues(requestedYear);
-      if (yearValues.length) filter.academicYear = { $in: yearValues };
+      const normalizedYear =
+        normalizeAcademicYear(requestedYear);
+
+      const yearValues =
+        getAcademicYearValues(requestedYear);
+
+      if (!normalizedYear || !yearValues.length) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid academic year",
+        });
+      }
+
+      filter.academicYear = {
+        $in: yearValues,
+      };
     }
 
     if (requestedSemester) {
-      const semesterValues = getSemesterValues(requestedSemester);
-      if (semesterValues.length) filter.semester = { $in: semesterValues };
+      const normalizedSemester =
+        normalizeSemester(requestedSemester);
+
+      const semesterValues =
+        getSemesterValues(requestedSemester);
+
+      if (
+        !VALID_SEMESTERS.includes(normalizedSemester) ||
+        !semesterValues.length
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid semester",
+        });
+      }
+
+      filter.semester = {
+        $in: semesterValues,
+      };
     }
 
     const resources = await Resource.find(filter)
-      .populate("subject", "name code department academicYear semester")
+      .populate(
+        "subject",
+        "name code department academicYear semester"
+      )
       .populate("uploadedBy", "name")
       .sort({ createdAt: -1 })
       .lean();
@@ -400,6 +628,7 @@ const getAllResources = async (req, res) => {
 
 const updateResource = async (req, res) => {
   let uploadedFile = null;
+  let databaseSaved = false;
 
   try {
     const { id } = req.params;
@@ -420,7 +649,9 @@ const updateResource = async (req, res) => {
       });
     }
 
-    const currentSubject = await Subject.findById(resource.subject);
+    const currentSubject = await Subject.findById(
+      resource.subject
+    );
 
     if (!currentSubject) {
       return res.status(404).json({
@@ -429,14 +660,20 @@ const updateResource = async (req, res) => {
       });
     }
 
-    if (!isAllowedToManageSubject(req.user, currentSubject)) {
+    if (
+      !isAllowedToManageSubject(
+        req.user,
+        currentSubject
+      )
+    ) {
       return res.status(403).json({
         success: false,
         message: "You cannot manage this resource",
       });
     }
 
-    const nextSubjectId = req.body.subject || resource.subject;
+    const nextSubjectId =
+      req.body.subject || resource.subject;
 
     const subjectResult = await getSubjectForUser(
       nextSubjectId,
@@ -453,31 +690,50 @@ const updateResource = async (req, res) => {
     const nextSubject = subjectResult.subject;
 
     const nextAcademicYear =
-      req.body.academicYear || nextSubject.academicYear;
+      req.body.academicYear ||
+      nextSubject.academicYear;
 
     const nextSemester =
-      req.body.semester || nextSubject.semester;
+      req.body.semester ||
+      nextSubject.semester;
+
+    const normalizedYear =
+      normalizeAcademicYear(nextAcademicYear);
+
+    const subjectYear = normalizeAcademicYear(
+      nextSubject.academicYear
+    );
 
     if (
-      normalizeAcademicYear(nextAcademicYear) !==
-      normalizeAcademicYear(nextSubject.academicYear)
+      !normalizedYear ||
+      normalizedYear !== subjectYear
     ) {
       return res.status(400).json({
         success: false,
-        message: "Academic year does not match the selected subject",
+        message:
+          "Academic year does not match the selected subject",
       });
     }
 
+    const normalizedSemester =
+      normalizeSemester(nextSemester);
+
+    const subjectSemester = normalizeSemester(
+      nextSubject.semester
+    );
+
     if (
-      normalizeSemester(nextSemester) !==
-      normalizeSemester(nextSubject.semester)
+      !VALID_SEMESTERS.includes(normalizedSemester) ||
+      normalizedSemester !== subjectSemester
     ) {
       return res.status(400).json({
         success: false,
-        message: "Semester does not match the selected subject",
+        message:
+          "Semester does not match the selected subject",
       });
     }
 
+    // Validate title.
     if (req.body.title !== undefined) {
       if (
         typeof req.body.title !== "string" ||
@@ -492,21 +748,50 @@ const updateResource = async (req, res) => {
       resource.title = req.body.title.trim();
     }
 
+    // Validate description.
     if (req.body.description !== undefined) {
-      resource.description = req.body.description;
+      if (typeof req.body.description !== "string") {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid resource description",
+        });
+      }
+
+      resource.description =
+        req.body.description.trim();
     }
 
+    // Validate resource type.
     if (req.body.type !== undefined) {
+      if (
+        !VALID_RESOURCE_TYPES.includes(req.body.type)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid resource type",
+        });
+      }
+
       resource.type = req.body.type;
     }
+
+    const subjectChanged =
+      resource.subject.toString() !==
+      nextSubject._id.toString();
+
+    const oldPublicId = resource.filePublicId;
+    const oldResourceType =
+      resource.fileResourceType || "raw";
 
     resource.subject = nextSubject._id;
     resource.academicYear = nextSubject.academicYear;
     resource.semester = nextSubject.semester;
 
-    const oldPublicId = resource.filePublicId;
-    const oldResourceType = resource.fileResourceType || "raw";
+    let aiIndexing = {
+      status: "not_changed",
+    };
 
+    // Upload a replacement file when provided.
     if (req.file) {
       if (!isCloudinaryConfigured()) {
         return res.status(500).json({
@@ -520,12 +805,15 @@ const updateResource = async (req, res) => {
       resource.fileUrl = uploadedFile.url;
       resource.fileName = req.file.originalname;
       resource.filePublicId = uploadedFile.publicId;
-      resource.fileResourceType = uploadedFile.resourceType;
+      resource.fileResourceType =
+        uploadedFile.resourceType;
     }
 
+    // Save the resource before deleting the previous file.
     await resource.save();
+    databaseSaved = true;
 
-    // Delete the previous Cloudinary file only after DB save succeeds.
+    // Delete the previous Cloudinary file only after saving.
     if (req.file && oldPublicId) {
       await deleteFromCloudinary(
         oldPublicId,
@@ -533,7 +821,68 @@ const updateResource = async (req, res) => {
       );
     }
 
-    const updatedResource = await Resource.findById(resource._id)
+    // ==================================
+    // Re-index replacement file
+    // ==================================
+
+    if (req.file) {
+      if (isPdfFile(req.file.originalname)) {
+        /*
+         * Important:
+         * Do NOT delete the old chunks here.
+         *
+         * indexPdfResource generates the new embeddings first
+         * and then replaces the old chunks.
+         *
+         * If indexing fails, indexPdfSafely removes stale chunks
+         * so the AI cannot answer from the previous PDF.
+         */
+        aiIndexing = await indexPdfSafely(
+          resource,
+          nextSubject,
+          req.file.buffer
+        );
+      } else {
+        // A non-PDF file cannot have PDF text chunks.
+        await ResourceChunk.deleteMany({
+          resource: resource._id,
+        });
+
+        aiIndexing = {
+          status: "not_applicable",
+        };
+      }
+    } else if (subjectChanged) {
+      // Update chunk metadata when only the subject changes.
+      const updateResult = await ResourceChunk.updateMany(
+        {
+          resource: resource._id,
+        },
+        {
+          $set: {
+            subject: nextSubject._id,
+            department: normalizeDepartment(
+              nextSubject.department
+            ),
+            academicYear: normalizeAcademicYear(
+              nextSubject.academicYear
+            ),
+            semester: normalizeSemester(
+              nextSubject.semester
+            ),
+          },
+        }
+      );
+
+      aiIndexing = {
+        status: "metadata_updated",
+        modifiedCount: updateResult.modifiedCount,
+      };
+    }
+
+    const updatedResource = await Resource.findById(
+      resource._id
+    )
       .populate(
         "subject",
         "name code department academicYear semester"
@@ -544,11 +893,18 @@ const updateResource = async (req, res) => {
       success: true,
       message: "Resource updated successfully",
       resource: updatedResource,
+      aiIndexing,
     });
   } catch (error) {
     console.error("Update Resource Error:", error);
 
-    if (uploadedFile?.publicId) {
+    /*
+     * If the database has not saved the new file reference,
+     * it is safe to remove the newly uploaded Cloudinary file.
+     *
+     * If the database has saved it, never delete that file here.
+     */
+    if (!databaseSaved && uploadedFile?.publicId) {
       await deleteFromCloudinary(
         uploadedFile.publicId,
         uploadedFile.resourceType
@@ -586,7 +942,9 @@ const deleteResource = async (req, res) => {
       });
     }
 
-    const subject = await Subject.findById(resource.subject);
+    const subject = await Subject.findById(
+      resource.subject
+    );
 
     if (!subject) {
       return res.status(404).json({
@@ -595,15 +953,39 @@ const deleteResource = async (req, res) => {
       });
     }
 
-    if (!isAllowedToManageSubject(req.user, subject)) {
+    if (
+      !isAllowedToManageSubject(req.user, subject)
+    ) {
       return res.status(403).json({
         success: false,
         message: "You cannot delete this resource",
       });
     }
 
-    await Resource.findByIdAndDelete(id);
+    // Delete the main resource first.
+    const deletedResource =
+      await Resource.findByIdAndDelete(id);
 
+    if (!deletedResource) {
+      return res.status(404).json({
+        success: false,
+        message: "Resource not found",
+      });
+    }
+
+    // Remove related AI chunks.
+    try {
+      await ResourceChunk.deleteMany({
+        resource: resource._id,
+      });
+    } catch (cleanupError) {
+      console.error(
+        "Resource Chunk Cleanup Error:",
+        cleanupError
+      );
+    }
+
+    // Remove the file from Cloudinary.
     if (resource.filePublicId) {
       await deleteFromCloudinary(
         resource.filePublicId,

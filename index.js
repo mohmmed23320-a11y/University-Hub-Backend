@@ -3,7 +3,11 @@ const express = require("express");
 const cors = require("cors");
 require("dotenv").config();
 
+const mongoose = require("mongoose");
 const connectDB = require("./config/db");
+
+// Models
+require("./models/ResourceChunk");
 
 // Routes
 const authRoutes = require("./routes/authRoutes");
@@ -15,6 +19,7 @@ const studentRoutes = require("./routes/studentRoutes");
 const taskRoutes = require("./routes/taskRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
 const resourceRoutes = require("./routes/resourceRoutes");
+const aiRoutes = require("./routes/aiRoutes");
 
 const app = express();
 
@@ -32,7 +37,6 @@ const allowedOrigins = [
 // CORS Configuration
 const corsOptions = {
   origin: (origin, callback) => {
-    // Allow requests without an Origin header (e.g. server-to-server)
     if (!origin || allowedOrigins.includes(origin)) {
       return callback(null, true);
     }
@@ -40,19 +44,14 @@ const corsOptions = {
     console.warn("Blocked CORS origin:", origin);
     return callback(null, false);
   },
-
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-
   allowedHeaders: ["Content-Type", "Authorization"],
-
   optionsSuccessStatus: 204,
-
   maxAge: 86400,
 };
 
 // Middlewares
 app.use(cors(corsOptions));
-
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 
@@ -81,6 +80,7 @@ app.use("/api/students", studentRoutes);
 app.use("/api/tasks", taskRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/resources", resourceRoutes);
+app.use("/api/ai", aiRoutes);
 
 // Health Check
 app.get("/", (req, res) => {
@@ -115,6 +115,19 @@ if (require.main === module) {
   const startServer = async () => {
     try {
       await connectDB();
+
+      // Create ResourceChunk collection if it does not exist
+      const collectionName = "resourcechunks";
+      const collections = await mongoose.connection.db
+        .listCollections({ name: collectionName })
+        .toArray();
+
+      if (collections.length === 0) {
+        await mongoose.connection.db.createCollection(collectionName);
+        console.log("ResourceChunk collection created successfully");
+      } else {
+        console.log("ResourceChunk collection already exists");
+      }
 
       app.listen(PORT, () => {
         console.log(`Server is running on port ${PORT}`);
