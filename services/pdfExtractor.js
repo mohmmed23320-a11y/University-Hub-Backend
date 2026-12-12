@@ -1,6 +1,18 @@
+// Load Canvas APIs before PDF parser
+const {
+  DOMMatrix,
+  ImageData,
+  Path2D,
+} = require("@napi-rs/canvas");
+
+// Provide browser APIs required by PDF.js
+if (DOMMatrix) globalThis.DOMMatrix = DOMMatrix;
+if (ImageData) globalThis.ImageData = ImageData;
+if (Path2D) globalThis.Path2D = Path2D;
+
+// Load PDF parser after polyfills
 const { PDFParse } = require("pdf-parse");
 const { GoogleGenAI } = require("@google/genai");
-
 const OCR_MODEL =
   process.env.GEMINI_OCR_MODEL ||
   process.env.GEMINI_MODEL ||
