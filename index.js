@@ -30,7 +30,7 @@ const allowedOrigins = [
   "http://127.0.0.1:5173",
   ...(process.env.FRONTEND_URL || "")
     .split(",")
-    .map((url) => url.trim())
+    .map((url) => url.trim().replace(/\/$/, ""))
     .filter(Boolean),
 ];
 
@@ -42,7 +42,7 @@ const corsOptions = {
     }
 
     console.warn("Blocked CORS origin:", origin);
-    return callback(null, false);
+    return callback(new Error("Origin not allowed by CORS"));
   },
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization"],
@@ -50,8 +50,13 @@ const corsOptions = {
   maxAge: 86400,
 };
 
-// Middlewares
+// CORS must run before other middleware and routes
 app.use(cors(corsOptions));
+
+// Handle preflight requests explicitly
+app.options(/.*/, cors(corsOptions));
+
+// Middlewares
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 
@@ -102,6 +107,13 @@ app.use((req, res) => {
 app.use((error, req, res, next) => {
   console.error("Global Error:", error);
 
+  if (error.message === "Origin not allowed by CORS") {
+    return res.status(403).json({
+      success: false,
+      message: "Origin not allowed",
+    });
+  }
+
   return res.status(error.status || 500).json({
     success: false,
     message: "Internal server error",
@@ -116,7 +128,6 @@ if (require.main === module) {
     try {
       await connectDB();
 
-      // Create ResourceChunk collection if it does not exist
       const collectionName = "resourcechunks";
       const collections = await mongoose.connection.db
         .listCollections({ name: collectionName })
